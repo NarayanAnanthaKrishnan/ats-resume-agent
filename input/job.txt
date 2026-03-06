@@ -1,0 +1,21 @@
+About the job
+Job Summary:
+
+We are looking for a highly motivated and enthusiastic Junior AI/ML Engineer to join our growing team. This role offers the opportunity to work on real-world machine learning and AI projects alongside experienced engineers and data scientists. The ideal candidate has a solid foundation in machine learning principles, strong programming skills, and a passion for innovation and problem-solving.
+
+Key Responsibilities:
+
+Assist in designing, developing, and deploying machine learning models and algorithms.
+Support data collection, preprocessing, and analysis activities.
+Collaborate with cross-functional teams to implement AI-driven solutions.
+Conduct experiments and evaluate model performance using metrics and validation techniques.
+Document models, experiments, and processes for future reference and reproducibility.
+Research and stay updated with the latest trends and advancements in AI/ML.
+Required Qualifications:
+
+Bachelor’s degree in Computer Science, Data Science, Artificial Intelligence, Mathematics, or a related field.
+Strong programming skills in Python (preferred), with experience using NumPy, Pandas, Scikit-learn, etc.
+Basic understanding of machine learning algorithms (e.g., linear regression, decision trees, SVM, clustering).
+Familiarity with deep learning frameworks such as TensorFlow or PyTorch.
+Solid foundation in mathematics and statistics (e.g., probability, linear algebra).
+Good communication skills and the ability to work collaboratively.
