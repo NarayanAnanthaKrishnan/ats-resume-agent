@@ -3,9 +3,11 @@ FastAPI backend for the Resume ATS Tailoring Agent.
 Wraps the LangGraph workflow and serves generated files.
 """
 import os
+import json
 import shutil
+import subprocess
 import tempfile
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from dotenv import load_dotenv
@@ -83,6 +85,7 @@ async def generate(
             "final_score": result.get("final_score"),
             "iterations": result.get("iterations"),
             "cover_letter_text": result.get("cover_letter_text"),
+            "tailored_resume": result.get("tailored_resume"),
             "files": downloadable_files,
         }
     except Exception as e:
@@ -117,6 +120,57 @@ async def health():
         "status": "ok",
         "gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
         "tavily_key": bool(os.environ.get("TAVILY_API_KEY")),
+    }
+
+
+@app.post("/api/regenerate")
+async def regenerate(request: Request):
+    """
+    Regenerate a resume PDF from edited JSON data.
+    Accepts the full TailoredResume JSON, saves it, and re-runs the MCP PDF generator.
+    """
+    try:
+        resume_data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+    # Save the edited JSON
+    json_path = os.path.join(OUTPUT_DIR, "tailored_resume.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(resume_data, f, indent=2)
+
+    # Remove old PDFs so we can detect the new one
+    for fname in os.listdir(OUTPUT_DIR):
+        if fname.startswith("Tailored-Resume") and fname.endswith(".pdf"):
+            os.remove(os.path.join(OUTPUT_DIR, fname))
+
+    # Run MCP to regenerate PDF
+    mcp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume-generator-mcp")
+    client_script = os.path.join(mcp_dir, "test-client.js")
+
+    try:
+        subprocess.run(["node", client_script], cwd=mcp_dir, check=True, capture_output=True, timeout=30)
+    except subprocess.CalledProcessError as e:
+        raise HTTPException(status_code=500, detail=f"MCP PDF generation failed: {e}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="MCP PDF generation timed out")
+
+    # Find the generated PDF
+    pdf_name = None
+    for fname in os.listdir(OUTPUT_DIR):
+        if fname.startswith("Tailored-Resume") and fname.endswith(".pdf"):
+            pdf_name = fname
+            break
+
+    if not pdf_name:
+        raise HTTPException(status_code=500, detail="PDF was not generated")
+
+    return {
+        "success": True,
+        "pdf_url": f"/api/download/{pdf_name}",
+        "pdf_name": pdf_name,
     }
 
 

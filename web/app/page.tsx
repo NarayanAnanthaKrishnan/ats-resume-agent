@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import ResumeEditor from "./components/ResumeEditor";
 
 const API_BASE = "http://localhost:8000";
 
@@ -19,6 +20,7 @@ interface GenerateResult {
   final_score: number | null;
   iterations: number;
   cover_letter_text: string;
+  tailored_resume: Record<string, unknown> | null;
   files: OutputFile[];
 }
 
@@ -30,6 +32,7 @@ export default function Home() {
   const [result, setResult] = useState<GenerateResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDrag = useCallback((e: React.DragEvent) => {
@@ -61,6 +64,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setShowEditor(false);
 
     const formData = new FormData();
     formData.append("resume", file);
@@ -215,65 +219,85 @@ export default function Home() {
 
         {/* Results */}
         {result && (
-          <div className="rounded-xl border border-zinc-700/50 bg-zinc-900/50 overflow-hidden">
-            {/* Score Summary */}
-            {result.initial_score != null && result.final_score != null && (
-              <div className="px-6 py-4 border-b border-zinc-800">
-                <h3 className="text-sm font-semibold text-zinc-300 mb-3">ATS Score</h3>
-                <div className="flex items-center gap-4">
-                  <div className="text-center">
-                    <p className="text-2xl font-bold text-zinc-500">{result.initial_score}%</p>
-                    <p className="text-[10px] text-zinc-600 uppercase tracking-wider">Before</p>
-                  </div>
-                  <span className="text-zinc-600 text-xl">→</span>
-                  <div className="text-center">
-                    <p className="text-2xl font-bold text-emerald-400">{result.final_score}%</p>
-                    <p className="text-[10px] text-zinc-600 uppercase tracking-wider">After</p>
-                  </div>
-                  <div className="ml-auto text-right">
-                    <p className="text-lg font-semibold text-emerald-400">
-                      +{(result.final_score - result.initial_score).toFixed(1)}%
-                    </p>
-                    <p className="text-[10px] text-zinc-600">{result.iterations} iteration{result.iterations !== 1 ? "s" : ""}</p>
+          <div className="space-y-4">
+            <div className="rounded-xl border border-zinc-700/50 bg-zinc-900/50 overflow-hidden">
+              {/* Score Summary */}
+              {result.initial_score != null && result.final_score != null && (
+                <div className="px-6 py-4 border-b border-zinc-800">
+                  <h3 className="text-sm font-semibold text-zinc-300 mb-3">ATS Score</h3>
+                  <div className="flex items-center gap-4">
+                    <div className="text-center">
+                      <p className="text-2xl font-bold text-zinc-500">{result.initial_score}%</p>
+                      <p className="text-[10px] text-zinc-600 uppercase tracking-wider">Before</p>
+                    </div>
+                    <span className="text-zinc-600 text-xl">→</span>
+                    <div className="text-center">
+                      <p className="text-2xl font-bold text-emerald-400">{result.final_score}%</p>
+                      <p className="text-[10px] text-zinc-600 uppercase tracking-wider">After</p>
+                    </div>
+                    <div className="ml-auto text-right">
+                      <p className="text-lg font-semibold text-emerald-400">
+                        +{(result.final_score - result.initial_score).toFixed(1)}%
+                      </p>
+                      <p className="text-[10px] text-zinc-600">{result.iterations} iteration{result.iterations !== 1 ? "s" : ""}</p>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Download Links */}
-            <div className="px-6 py-4">
-              <h3 className="text-sm font-semibold text-zinc-300 mb-3">Download Your Documents</h3>
-              <div className="space-y-2">
-                {result.files.filter((f) => f.type !== "resume_json").map((f) => (
-                  <a
-                    key={f.name}
-                    href={`${API_BASE}${f.url}`}
-                    download
-                    className="flex items-center gap-3 rounded-lg border border-zinc-700/50 px-4 py-3 hover:bg-zinc-800/50 hover:border-zinc-600 transition-all group"
+              {/* Download Links + Edit Button */}
+              <div className="px-6 py-4">
+                <h3 className="text-sm font-semibold text-zinc-300 mb-3">Download Your Documents</h3>
+                <div className="space-y-2">
+                  {result.files.filter((f) => f.type !== "resume_json").map((f) => (
+                    <a
+                      key={f.name}
+                      href={`${API_BASE}${f.url}`}
+                      download
+                      className="flex items-center gap-3 rounded-lg border border-zinc-700/50 px-4 py-3 hover:bg-zinc-800/50 hover:border-zinc-600 transition-all group"
+                    >
+                      <span className="text-xl">
+                        {f.type === "resume_pdf" ? "📄" : f.type === "cover_letter" ? "✉️" : "📋"}
+                      </span>
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-zinc-300 group-hover:text-blue-300 transition-colors">{f.name}</p>
+                        <p className="text-[10px] text-zinc-600">
+                          {f.type === "resume_pdf" ? "Tailored Resume PDF" : f.type === "cover_letter" ? "Cover Letter" : "Document"}
+                        </p>
+                      </div>
+                      <span className="text-zinc-600 group-hover:text-blue-400 transition-colors text-sm">↓</span>
+                    </a>
+                  ))}
+                </div>
+
+                {/* Edit Resume Button */}
+                {result.tailored_resume && !showEditor && (
+                  <button
+                    onClick={() => setShowEditor(true)}
+                    className="mt-3 w-full py-2.5 rounded-lg border border-zinc-700/50 text-sm text-zinc-400 hover:text-blue-300 hover:border-blue-500/30 hover:bg-blue-500/5 transition-all flex items-center justify-center gap-2"
                   >
-                    <span className="text-xl">
-                      {f.type === "resume_pdf" ? "📄" : f.type === "cover_letter" ? "✉️" : "📋"}
-                    </span>
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-zinc-300 group-hover:text-blue-300 transition-colors">{f.name}</p>
-                      <p className="text-[10px] text-zinc-600">
-                        {f.type === "resume_pdf" ? "Tailored Resume PDF" : f.type === "cover_letter" ? "Cover Letter" : "Resume JSON Data"}
-                      </p>
-                    </div>
-                    <span className="text-zinc-600 group-hover:text-blue-400 transition-colors text-sm">↓</span>
-                  </a>
-                ))}
+                    ✏️ Edit Resume & Regenerate PDF
+                  </button>
+                )}
               </div>
+
+              {/* Cover Letter Preview */}
+              {result.cover_letter_text && (
+                <div className="px-6 py-4 border-t border-zinc-800">
+                  <h3 className="text-sm font-semibold text-zinc-300 mb-3">Cover Letter Preview</h3>
+                  <pre className="text-xs text-zinc-400 whitespace-pre-wrap font-sans leading-relaxed bg-zinc-900/50 rounded-lg p-4 border border-zinc-800/50">
+                    {result.cover_letter_text}
+                  </pre>
+                </div>
+              )}
             </div>
 
-            {/* Cover Letter Preview */}
-            {result.cover_letter_text && (
-              <div className="px-6 py-4 border-t border-zinc-800">
-                <h3 className="text-sm font-semibold text-zinc-300 mb-3">Cover Letter Preview</h3>
-                <pre className="text-xs text-zinc-400 whitespace-pre-wrap font-sans leading-relaxed bg-zinc-900/50 rounded-lg p-4 border border-zinc-800/50">
-                  {result.cover_letter_text}
-                </pre>
-              </div>
+            {/* Resume Editor */}
+            {showEditor && result.tailored_resume && (
+              <ResumeEditor
+                data={result.tailored_resume as Parameters<typeof ResumeEditor>[0]["data"]}
+                onClose={() => setShowEditor(false)}
+              />
             )}
           </div>
         )}
