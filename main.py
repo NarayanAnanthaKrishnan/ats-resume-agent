@@ -770,10 +770,23 @@ def run_workflow(resume_path: str, job_text: str, mode: str = "all") -> dict:
             mcp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume-generator-mcp")
             client_script = os.path.join(mcp_dir, "test-client.js")
             subprocess.run(["node", client_script], cwd=mcp_dir, check=True, capture_output=True)
-            # Find the generated PDF
+            # Find and rename the generated PDF
+            from datetime import datetime
+            first_name = candidate_name.split()[0] if candidate_name else "Resume"
+            company = final_state.get("job_analysis", {}).get("company") or "Company"
+            # Clean names for filename
+            first_name = "".join(c for c in first_name if c.isalnum())
+            company = "".join(c for c in company if c.isalnum() or c == " ").strip().replace(" ", "")
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            new_pdf_name = f"{first_name}_{company}_{timestamp}.pdf"
+            
             for f_name in os.listdir(output_dir):
                 if f_name.startswith("Tailored-Resume") and f_name.endswith(".pdf"):
-                    output_files.append({"name": f_name, "type": "resume_pdf", "path": os.path.join(output_dir, f_name)})
+                    old_path = os.path.join(output_dir, f_name)
+                    new_path = os.path.join(output_dir, new_pdf_name)
+                    os.replace(old_path, new_path)
+                    output_files.append({"name": new_pdf_name, "type": "resume_pdf", "path": new_path})
+                    break
         except Exception as e:
             print(f"⚠ MCP PDF generation failed: {e}")
     
