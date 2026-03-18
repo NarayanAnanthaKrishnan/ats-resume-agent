@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ATS Resume Tailoring Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        :root {
+            --bg: #0b0d11;
+            --surface: #13161c;
+            --surface2: #1a1e26;
+            --border: #262b36;
+            --text: #e4e6ea;
+            --text-dim: #8b919e;
+            --accent: #6c63ff;
+            --accent-glow: rgba(108, 99, 255, 0.25);
+            --green: #22c55e;
+            --green-dim: rgba(34, 197, 94, 0.15);
+            --red: #ef4444;
+            --red-dim: rgba(239, 68, 68, 0.15);
+            --yellow: #eab308;
+            --radius: 10px;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            line-height: 1.5;
+        }
+
+        /* ── Header ── */
+        .header {
+            padding: 24px 32px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header h1 {
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+        }
+
+        .header span {
+            font-size: 12px;
+            color: var(--text-dim);
+            background: var(--surface2);
+            padding: 3px 10px;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+        }
+
+        /* ── Layout ── */
+        .container {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 24px 32px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+            min-height: calc(100vh - 80px);
+        }
+
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .panel-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border);
+            font-weight: 600;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .panel-body {
+            padding: 20px;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ── Form ── */
+        textarea {
+            width: 100%;
+            flex: 1;
+            min-height: 320px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            font-family: inherit;
+            font-size: 13px;
+            padding: 14px;
+            resize: vertical;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        textarea:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-glow);
+        }
+
+        textarea::placeholder {
+            color: var(--text-dim);
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 16px;
+            align-items: center;
+        }
+
+        select {
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 13px;
+            outline: none;
+            cursor: pointer;
+        }
+
+        .btn {
+            padding: 10px 24px;
+            border: none;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+            flex: 1;
+        }
+
+        .btn-primary:hover {
+            background: #5b52e6;
+            transform: translateY(-1px);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-outline {
+            background: transparent;
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+
+        .btn-outline:hover {
+            background: var(--surface2);
+        }
+
+        /* ── Loading ── */
+        .loading {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            flex: 1;
+            text-align: center;
+        }
+
+        .loading.active {
+            display: flex;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .loading-text {
+            color: var(--text-dim);
+            font-size: 13px;
+        }
+
+        .loading-step {
+            color: var(--accent);
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        /* ── Results ── */
+        .results {
+            display: none;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .results.active {
+            display: flex;
+        }
+
+        .placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            flex: 1;
+            color: var(--text-dim);
+            font-size: 14px;
+            gap: 8px;
+        }
+
+        .placeholder-icon {
+            font-size: 40px;
+            opacity: 0.4;
+        }
+
+        /* ── Score ── */
+        .score-card {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 16px;
+            border-radius: 8px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+        }
+
+        .score-ring {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .score-high {
+            background: var(--green-dim);
+            color: var(--green);
+            border: 2px solid var(--green);
+        }
+
+        .score-mid {
+            background: rgba(234, 179, 8, 0.15);
+            color: var(--yellow);
+            border: 2px solid var(--yellow);
+        }
+
+        .score-low {
+            background: var(--red-dim);
+            color: var(--red);
+            border: 2px solid var(--red);
+        }
+
+        .score-details {
+            font-size: 13px;
+        }
+
+        .score-details .label {
+            color: var(--text-dim);
+            font-size: 12px;
+        }
+
+        /* ── Skills ── */
+        .skills-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 4px;
+        }
+
+        .skill-tag {
+            font-size: 11px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-weight: 500;
+        }
+
+        .skill-matched {
+            background: var(--green-dim);
+            color: var(--green);
+        }
+
+        .skill-missing {
+            background: var(--red-dim);
+            color: var(--red);
+        }
+
+        /* ── PDF Preview ── */
+        .pdf-frame {
+            width: 100%;
+            flex: 1;
+            min-height: 400px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #1a1a2e;
+        }
+
+        /* ── Downloads ── */
+        .download-row {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .download-btn {
+            padding: 8px 16px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: background 0.2s;
+        }
+
+        .download-btn:hover {
+            background: var(--border);
+        }
+
+        /* ── Cover Letter ── */
+        .cover-letter-box {
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 16px;
+            font-size: 13px;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            max-height: 300px;
+            overflow-y: auto;
+            color: var(--text-dim);
+        }
+
+        .section-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-dim);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 8px;
+        }
+
+        /* ── Scrollbar ── */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 3px;
+        }
+
+        /* ── Responsive ── */
+        @media (max-width: 900px) {
+            .container {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="header">
+        <h1>⚡ ATS Resume Agent</h1>
+        <span>LaTeX Workflow</span>
+    </div>
+
+    <div class="container">
+        <!-- Left: Input -->
+        <div class="panel">
+            <div class="panel-header">📋 Job Description</div>
+            <div class="panel-body">
+                <textarea id="jd-input" placeholder="Paste the job description here..."></textarea>
+                <div class="controls">
+                    <select id="mode-select">
+                        <option value="all">Resume + Cover Letter</option>
+                        <option value="resume">Resume Only</option>
+                        <option value="cover-letter">Cover Letter Only</option>
+                    </select>
+                    <button class="btn btn-primary" id="generate-btn" onclick="generate()">
+                        🚀 Generate
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Output -->
+        <div class="panel">
+            <div class="panel-header">📄 Results</div>
+            <div class="panel-body">
+
+                <!-- Placeholder -->
+                <div class="placeholder" id="placeholder">
+                    <div class="placeholder-icon">📄</div>
+                    <div>Paste a JD and hit Generate</div>
+                    <div style="font-size:12px;">Using <code style="color:var(--accent);">input/resume.tex</code> as
+                        your base resume</div>
+                </div>
+
+                <!-- Loading -->
+                <div class="loading" id="loading">
+                    <div class="spinner"></div>
+                    <div class="loading-step" id="loading-step">Analyzing job description...</div>
+                    <div class="loading-text">This takes 2–4 minutes. The AI is editing your LaTeX, verifying ATS score,
+                        and compiling the PDF.</div>
+                    <div class="loading-text" id="loading-timer"
+                        style="font-size:16px; color:var(--accent); font-weight:600; margin-top:4px;">⏱ 0:00 elapsed
+                    </div>
+                </div>
+
+                <!-- Results -->
+                <div class="results" id="results">
+                    <!-- Score -->
+                    <div class="score-card">
+                        <div class="score-ring" id="score-ring">—</div>
+                        <div class="score-details">
+                            <div style="font-weight:600;" id="score-label">ATS Score</div>
+                            <div class="label" id="iterations-label">—</div>
+                        </div>
+                    </div>
+
+                    <!-- Skills -->
+                    <div>
+                        <div class="section-label">Matched Skills</div>
+                        <div class="skills-row" id="matched-skills"></div>
+                    </div>
+                    <div id="missing-section" style="display:none;">
+                        <div class="section-label">Missing Skills</div>
+                        <div class="skills-row" id="missing-skills"></div>
+                    </div>
+
+                    <!-- Downloads -->
+                    <div>
+                        <div class="section-label">Downloads</div>
+                        <div class="download-row" id="downloads"></div>
+                    </div>
+
+                    <!-- PDF Preview -->
+                    <div id="pdf-section" style="display:none;">
+                        <div class="section-label">Resume Preview</div>
+                        <iframe class="pdf-frame" id="pdf-frame" title="Resume Preview"></iframe>
+                    </div>
+
+                    <!-- Cover Letter -->
+                    <div id="cover-letter-section" style="display:none;">
+                        <div class="section-label">Cover Letter</div>
+                        <div class="cover-letter-box" id="cover-letter-text"></div>
+                    </div>
+
+                    <!-- New Resume button -->
+                    <div style="margin-top:8px; text-align:center;">
+                        <button class="btn btn-primary" onclick="window.location.reload()"
+                            style="flex:none; width:100%;">
+                            🔄 New Resume
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const steps = [
+            "Parsing LaTeX resume...",
+            "Analyzing job description...",
+            "Editing Skills, Experience, Projects...",
+            "Verifying ATS compatibility...",
+            "Re-optimizing if needed...",
+            "Compiling PDF...",
+            "Generating cover letter..."
+        ];
+
+        let stepInterval, timerInterval;
+
+        function showLoading() {
+            document.getElementById("placeholder").style.display = "none";
+            document.getElementById("results").classList.remove("active");
+            document.getElementById("loading").classList.add("active");
+            document.getElementById("generate-btn").disabled = true;
+
+            let i = 0;
+            document.getElementById("loading-step").textContent = steps[0];
+            stepInterval = setInterval(() => {
+                i = (i + 1) % steps.length;
+                document.getElementById("loading-step").textContent = steps[i];
+            }, 15000);
+
+            // Elapsed timer
+            const startTime = Date.now();
+            const timerEl = document.getElementById("loading-timer");
+            timerEl.textContent = "⏱ 0:00 elapsed";
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - startTime) / 1000);
+                const min = Math.floor(elapsed / 60);
+                const sec = String(elapsed % 60).padStart(2, "0");
+                timerEl.textContent = `⏱ ${min}:${sec} elapsed`;
+            }, 1000);
+        }
+
+        function hideLoading() {
+            document.getElementById("loading").classList.remove("active");
+            document.getElementById("generate-btn").disabled = false;
+            clearInterval(stepInterval);
+            clearInterval(timerInterval);
+        }
+
+        async function generate() {
+            const jd = document.getElementById("jd-input").value.trim();
+            if (!jd) { alert("Paste a job description first."); return; }
+
+            // Reset any previous results
+            resetResults();
+            showLoading();
+
+            try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000); // 10 min timeout
+
+                const resp = await fetch("/api/generate", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        job_description: jd,
+                        mode: document.getElementById("mode-select").value
+                    }),
+                    signal: controller.signal
+                });
+
+                clearTimeout(timeout);
+
+                if (!resp.ok) {
+                    let errMsg = "Server error";
+                    try { const err = await resp.json(); errMsg = err.detail || errMsg; } catch (e) { }
+                    throw new Error(errMsg);
+                }
+
+                const data = await resp.json();
+                renderResults(data);
+            } catch (e) {
+                if (e.name === "AbortError") {
+                    alert("Request timed out (5 minutes). The pipeline may still be running — check the terminal.");
+                } else {
+                    alert("Error: " + e.message);
+                }
+                // Show placeholder again on error
+                document.getElementById("placeholder").style.display = "flex";
+            } finally {
+                hideLoading();
+            }
+        }
+
+        function resetResults() {
+            document.getElementById("results").classList.remove("active");
+            document.getElementById("matched-skills").innerHTML = "";
+            document.getElementById("missing-skills").innerHTML = "";
+            document.getElementById("downloads").innerHTML = "";
+            document.getElementById("pdf-frame").src = "";
+            document.getElementById("cover-letter-text").textContent = "";
+            document.getElementById("missing-section").style.display = "none";
+            document.getElementById("pdf-section").style.display = "none";
+            document.getElementById("cover-letter-section").style.display = "none";
+        }
+
+        function renderResults(data) {
+            const resultsEl = document.getElementById("results");
+            resultsEl.classList.add("active");
+
+            // Score
+            const score = data.ats_score || 0;
+            const ring = document.getElementById("score-ring");
+            ring.textContent = Math.round(score) + "%";
+            ring.className = "score-ring " + (score >= 80 ? "score-high" : score >= 60 ? "score-mid" : "score-low");
+
+            document.getElementById("score-label").textContent =
+                score >= 80 ? "Excellent ATS Match" : score >= 60 ? "Good ATS Match" : "Needs Improvement";
+            document.getElementById("iterations-label").textContent =
+                `${data.iterations} iteration${data.iterations !== 1 ? 's' : ''} • ${(data.ats_match.matched_skills || []).length} matched`;
+
+            // Matched skills
+            const matchedEl = document.getElementById("matched-skills");
+            matchedEl.innerHTML = (data.ats_match.matched_skills || [])
+                .map(s => `<span class="skill-tag skill-matched">✓ ${s}</span>`).join("");
+
+            // Missing skills
+            const missingEl = document.getElementById("missing-skills");
+            const missingSec = document.getElementById("missing-section");
+            const missing = data.ats_match.missing_skills || [];
+            if (missing.length > 0) {
+                missingSec.style.display = "block";
+                missingEl.innerHTML = missing.map(s => `<span class="skill-tag skill-missing">✗ ${s}</span>`).join("");
+            } else {
+                missingSec.style.display = "none";
+            }
+
+            // Downloads
+            const downloadsEl = document.getElementById("downloads");
+            downloadsEl.innerHTML = "";
+            let pdfFile = null;
+
+            (data.files || []).forEach(f => {
+                const a = document.createElement("a");
+                a.href = `/api/files/${f.name}`;
+                a.className = "download-btn";
+                a.download = f.name;
+
+                if (f.type === "resume_pdf") {
+                    a.innerHTML = `📄 Download PDF`;
+                    pdfFile = f.name;
+                } else if (f.type === "resume_tex") {
+                    a.innerHTML = `📝 Download .tex`;
+                } else if (f.type === "cover_letter") {
+                    a.innerHTML = `✉️ Download Cover Letter`;
+                }
+                downloadsEl.appendChild(a);
+            });
+
+            // PDF Preview
+            const pdfSection = document.getElementById("pdf-section");
+            if (pdfFile) {
+                pdfSection.style.display = "block";
+                document.getElementById("pdf-frame").src = `/api/preview/${pdfFile}`;
+            } else {
+                pdfSection.style.display = "none";
+            }
+
+            // Cover letter
+            const clSection = document.getElementById("cover-letter-section");
+            if (data.cover_letter_text) {
+                clSection.style.display = "block";
+                document.getElementById("cover-letter-text").textContent = data.cover_letter_text;
+            } else {
+                clSection.style.display = "none";
+            }
+        }
+    </script>
+
+</body>
+
+</html>

@@ -1,0 +1,97 @@
+\documentclass[letterpaper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=0.25in]{geometry}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{charter}
+\usepackage[fontsize=9.75pt]{scrextend}
+
+% ATS-Compliant Section Formatting
+\titleformat{\section}{\large\bfseries\uppercase}{}{0pt}{}[\titlerule]
+\titlespacing*{\section}{0pt}{3pt}{2pt}
+
+% Ultra-compact list for strict 1-page fit
+\newlist{atslist}{itemize}{1}
+\setlist[atslist]{label=\textbullet, noitemsep, topsep=0pt, parsep=0.1pt, partopsep=0pt, leftmargin=1.1em}
+
+% Prevent word hyphenation (no word-splitting across lines)
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=\maxdimen
+
+\begin{document}
+\pagestyle{empty}
+
+\begin{center}
+    {\huge \textbf{Narayan Anantha Krishnan}} \\
+    \vspace{1pt}
+    +1 (315) 395-7750 | \href{mailto:narayanananthakrishnann@gmail.com}{narayanananthakrishnann@gmail.com} | \href{https://linkedin.com/in/narayan-anantha-krishnan}{linkedin.com/in/narayan-anantha-krishnan} | \href{https://github.com/narayanananthakrishnan}{github.com/narayanananthakrishnan}
+\end{center}
+
+\vspace{-6pt}
+
+\section{Education}
+\noindent\textbf{Master of Science in Computer Science, Syracuse University} \hfill \textbf{May 2026} \\
+\textbf{Relevant Coursework:} Design \& Analysis of Algorithms, Computer Architecture, Operating Systems, NLP
+
+\vspace{1pt}
+
+\noindent\textbf{Bachelor of Engineering in Computer Engineering (Honors in Cybersecurity), SIES GST} \hfill \textbf{May 2024} \\
+\textbf{Relevant Coursework:} Object Oriented Programming, Database Management, Data Science \& Big Data Analytics, Software Engineering, Computer Networks and Security, Distributed Systems, Cloud Computing.
+
+\section{Skills}
+\begin{atslist}
+    \item \textbf{Languages:} Python, JavaScript, TypeScript, Java, C/C++, HTML/CSS, Haskell
+    \item \textbf{Frontend:} React.js, Next.js, Tailwind CSS
+    \item \textbf{Backend:} Node.js, Express.js, Flask, FastAPI, RESTful APIs
+    \item \textbf{DevOps \& Cloud:} AWS (S3, Lambda, CloudWatch), Docker, Kubernetes, Jenkins, CI/CD, Git, GitHub
+    \item \textbf{Databases:} PostgreSQL, MongoDB, MySQL
+    \item \textbf{AI/ML:} TensorFlow, Keras, PyTorch, LangChain, NLP, BERT
+\end{atslist}
+
+\section{Experience}
+\noindent\textbf{Syracuse University | Graduate Research Assistant} \hfill \textbf{September 2025 -- Present}
+\begin{atslist}
+    \item Fine-tuned and benchmarked 3 small language models (\textbf{Qwen3-4B-Instruct, Phi-3-mini, Gemma-3-270M-IT}) using \textbf{LoRA} for multiclass IoT threat detection on \textbf{Edge-IIoTset} dataset, achieving \textbf{76.93\% accuracy}, a \textbf{23.37\% improvement} over traditional \textbf{XGBoost} baseline (53.56\%).
+    \item Developed automated threat mitigation generation system using \textbf{supervised fine-tuning} to map attack classifications to \textbf{MITRE CAPEC} mitigation strategies, achieving \textbf{ROUGE-L score of 0.6211} and \textbf{cosine similarity of 0.4993} for actionable security recommendations.
+    \item Designed \textbf{multi-agent RAG architecture} using \textbf{LangChain} and \textbf{LangGraph} with specialized agents for self-correcting retrieval and multi-step reasoning, orchestrated by \textbf{LLM-based router} achieving \textbf{92\% agent selection accuracy}.
+    \item Measured deployment-oriented metrics (\textbf{GPU/RAM usage, TTFT, throughput, end-to-end latency}) demonstrating edge gateway deployment feasibility with inference latency of \textbf{129ms (Phi-3-mini)} and throughput of \textbf{14.25 tokens/sec}.
+\end{atslist}
+
+\vspace{1pt}
+
+\noindent\textbf{Panvel Municipal Corporation | Software Development Engineer Intern} \hfill \textbf{May 2023 -- February 2024}
+\begin{atslist}
+    \item Designed and implemented a \textbf{React.js} frontend for the city's solid waste management platform with a responsive UI across desktop and mobile, improving accessibility for \textbf{5,000+ daily users}.
+    \item Integrated \textbf{RESTful APIs} for real-time data synchronization between municipal servers and the frontend, which \textbf{reduced reporting delays by 40\%} and \textbf{improved operational transparency by 20\%}.
+    \item Optimized frontend performance through \textbf{code-splitting, lazy loading, caching, and image compression}, reducing average load times from \textbf{3.5s to under 2.5s}, a \textbf{25\% improvement} in user experience.
+    \item Collaborated with DevOps engineers to \textbf{containerize} the application using \textbf{Docker}, and established automated \textbf{CI/CD pipelines (GitHub Actions + Jenkins)} to streamline deployments, \textbf{cutting release times by 50\%}.
+    \item Monitored application performance and logs post-deployment using \textbf{AWS CloudWatch} and \textbf{Docker logs}, proactively resolving \textbf{10+ runtime issues} before they reached end users.
+\end{atslist}
+
+\section{Projects}
+\noindent\textbf{Agentic RAG System with Iterative Self-Correction}
+\begin{atslist}
+    \item Designed and implemented a \textbf{multi-agent Retrieval-Augmented Generation (RAG)} system using \textbf{LangChain} and \textbf{LangGraph}, orchestrating specialized agents for retrieval, reasoning, planning, and self-correction.
+    \item Built an \textbf{LLM-based routing mechanism} to dynamically select agents based on query complexity, achieving \textbf{92\% routing accuracy} across evaluation queries.
+    \item Implemented \textbf{Pre-Act planning} with question decomposition, enabling multi-step reasoning and \textbf{reducing incomplete responses} on complex queries by \textbf{35\%}.
+    \item Integrated \textbf{ChromaDB} vector storage with \textbf{OpenAI embeddings}, supporting semantic search over \textbf{10K+ document chunks} with \textbf{sub-second retrieval latency}.
+\end{atslist}
+
+\vspace{1pt}
+
+\noindent\textbf{Tour Buddy -- AI Travel Chatbot}
+\begin{atslist}
+    \item Architected a full-stack travel chatbot application providing personalized destination recommendations using the \textbf{OpenAI ChatGPT API}.
+    \item Designed a \textbf{React.js} single-page application with reusable components for conversation threads, search history, and recommendation cards.
+    \item Implemented a \textbf{Node.js + Express} backend for API routing, integrated with \textbf{MongoDB} to store and retrieve user data in \textbf{200ms}.
+\end{atslist}
+
+\section{Achievements}
+\begin{atslist}
+    \item \textbf{2025 - Judges' Favorite Award | ECS Research Day Hackathon, Syracuse University:} Built an Automated Poster Judging \& Assignment System using NLP (\textbf{BERT + TF-IDF}), \textbf{Flask}, and \textbf{React.js}.
+    \item \textbf{2023-24 - Head of CSI (Computer Society of India):} Led a \textbf{25+ member core team}, organized \textbf{20+ university-level technical events} and coding competitions with \textbf{400+ participants}.
+\end{atslist}
+
+\end{document}

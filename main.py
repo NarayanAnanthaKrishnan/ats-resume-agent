@@ -3,34 +3,24 @@ import sys
 import json
 import argparse
 import subprocess
-from typing import List, Optional, TypedDict, Annotated
+import requests
+import pypdf
+from typing import List, Optional, TypedDict
+from datetime import datetime
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import StateGraph, START, END
-from tavily import TavilyClient
 
-from utils import extract_text_from_pdf
 
 # ==========================================
 # 1. Pydantic Models
 # ==========================================
 
-class ResumeData(BaseModel):
-    """Structured data extracted from the candidate's original resume."""
-    name: Optional[str] = Field(description="Full name of the candidate", default=None)
-    contact: Optional[str] = Field(description="Contact information details (email, phone, linkedin, etc)", default=None)
-    summary: Optional[str] = Field(description="Professional summary or objective", default=None)
-    experience: List[str] = Field(description="List of ONLY paid work/internship experience blocks (role, company, dates and bullet points). Do NOT include extracurricular activities, volunteering, or leadership positions here.", default_factory=list)
-    education: List[str] = Field(description="List of education items (degrees, institutions, dates)", default_factory=list)
-    skills: List[str] = Field(description="List of all skills mentioned in the resume", default_factory=list)
-    projects: List[str] = Field(description="List of prominent technical projects", default_factory=list)
-    extracurricular: List[str] = Field(description="List of extracurricular activities, volunteering, leadership roles, clubs, etc.", default_factory=list)
-
 class JobAnalysis(BaseModel):
-    """Structured requirements extracted from a job description text."""
+    """Structured requirements extracted from a job description."""
     role_title: Optional[str] = Field(description="The job title", default=None)
     company: Optional[str] = Field(description="The hiring company name", default=None)
     must_have_skills: List[str] = Field(description="List of explicitly required skills", default_factory=list)
@@ -38,345 +28,200 @@ class JobAnalysis(BaseModel):
     key_responsibilities: List[str] = Field(description="Top 5 key responsibilities of the role", default_factory=list)
     important_keywords: List[str] = Field(description="Important keywords, acronyms and technologies mentioned", default_factory=list)
 
-class TemplateAnalysis(BaseModel):
-    """Patterns extracted from top ATS resumes found via web search."""
-    section_order: List[str] = Field(description="Ordered list of resume sections as they appear in winning resumes (e.g., ['Summary', 'Technical Skills', 'Experience', 'Education', 'Projects'])", default_factory=list)
-    summary_style: str = Field(description="How top resumes write their professional summary for this role — tone, length, and focus areas", default="")
-    bullet_format: str = Field(description="The bullet point format pattern observed (e.g., 'Action verb + task + quantified result using STAR/XYZ method')", default="")
-    keyword_strategy: List[str] = Field(description="Common power keywords and action verbs used in top resumes for this role", default_factory=list)
-    skills_grouping: List[str] = Field(description="How skills are categorized and grouped (e.g., 'Languages: ...  | Frameworks: ... | Tools: ...')", default_factory=list)
-    notable_patterns: List[str] = Field(description="Other ATS-winning patterns observed (e.g., 'skills listed before experience', 'no objective statement', 'projects include live links')", default_factory=list)
-    sample_bullets: List[str] = Field(description="3-5 actual example bullet points from top resumes that demonstrate the ideal format", default_factory=list)
 
-class MatchResult(BaseModel):
-    """The result of matching a resume against a job description."""
-    match_score: float = Field(description="Realistically estimated ATS match score out of 100", ge=0, le=100)
-    matched_skills: List[str] = Field(description="Skills from the job description that the candidate possesses", default_factory=list)
-    missing_skills: List[str] = Field(description="Critical skills from the JD that the candidate is missing", default_factory=list)
-    candidate_strengths: List[str] = Field(description="Specific candidate strengths for this role", default_factory=list)
-    gaps_to_address: List[str] = Field(description="Weaknesses or gaps in the profile relative to the job", default_factory=list)
-    feedback: List[str] = Field(description="Specific, actionable suggestions for improvement to pass ATS screening", default_factory=list)
+class ATSVerification(BaseModel):
+    """ATS verification result for a tailored resume."""
+    score: float = Field(description="ATS match score out of 100", ge=0, le=100)
+    matched_skills: List[str] = Field(description="JD skills found in the resume", default_factory=list)
+    missing_skills: List[str] = Field(description="JD skills still missing from the resume", default_factory=list)
+    feedback: List[str] = Field(description="Specific actionable suggestions for improvement", default_factory=list)
+    sections_verified: List[str] = Field(description="List of sections that were checked", default_factory=list)
+    is_acceptable: bool = Field(description="True if the resume is ATS-ready (score >= 75), False if more optimization needed", default=False)
 
-# --- JSON Resume Schema models for latexresu.me ---
-
-class Location(BaseModel):
-    address: Optional[str] = None
-
-class Basics(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    website: Optional[str] = None
-    location: Optional[Location] = None
-    summary: Optional[str] = Field(description="Professional summary reframed for the specific job", default=None)
-
-class Work(BaseModel):
-    company: Optional[str] = None
-    position: Optional[str] = None
-    startDate: Optional[str] = None
-    endDate: Optional[str] = None
-    highlights: List[str] = Field(description="Optimized bullet points incorporating job keywords", default_factory=list)
-
-class SkillCategory(BaseModel):
-    name: Optional[str] = Field(description="Category of skill", default=None)
-    level: Optional[str] = Field(description="Proficiency level", default=None)
-    keywords: List[str] = Field(description="List of specific skills in this category", default_factory=list)
-
-class Education(BaseModel):
-    institution: Optional[str] = None
-    area: Optional[str] = None
-    studyType: Optional[str] = None
-    startDate: Optional[str] = None
-    endDate: Optional[str] = None
-    gpa: Optional[str] = None
-
-class Project(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = Field(description="Optimized project description", default=None)
-    url: Optional[str] = None
-    keywords: List[str] = Field(description="Technologies used", default_factory=list)
-
-class Award(BaseModel):
-    """Used for extracurricular activities, volunteering, awards, etc."""
-    title: Optional[str] = None
-    date: Optional[str] = None
-    awarder: Optional[str] = None
-    summary: Optional[str] = None
 
 class CoverLetter(BaseModel):
-    """A professionally structured cover letter targeting a specific role."""
-    recipient_name: Optional[str] = Field(description="Hiring manager name if known, otherwise 'Hiring Manager'", default="Hiring Manager")
-    company_name: Optional[str] = Field(description="Target company name", default=None)
-    role_title: Optional[str] = Field(description="Target role title", default=None)
-    opening_paragraph: str = Field(description="Hook paragraph: express enthusiasm for the specific company and role, mention how you found the position, and preview your strongest qualification")
-    body_paragraph: str = Field(description="Evidence paragraph: 2-3 key achievements mapped directly to JD requirements, using specific metrics from the resume. Each achievement should connect to a job responsibility.")
-    closing_paragraph: str = Field(description="Call-to-action paragraph: reiterate fit, express eagerness for interview, include a confident but professional closing")
-    tone_notes: List[str] = Field(description="Notes on tone choices made (e.g., 'matched formal tone of JD', 'emphasized startup culture fit')", default_factory=list)
-
-class Headings(BaseModel):
-    work: str = "Professional Experience"
-    skills: str = "Technical Skills"
-    education: str = "Education"
-    projects: str = "Projects"
-    awards: str = "Extracurricular Activities"
-
-class TailoredResume(BaseModel):
-    """The final JSON Resume Schema explicitly structured for latexresu.me MCP generation"""
-    selectedTemplate: int = Field(default=1)
-    headings: Headings = Field(default_factory=Headings)
-    basics: Basics
-    work: List[Work] = Field(default_factory=list)
-    skills: List[SkillCategory] = Field(default_factory=list)
-    education: List[Education] = Field(default_factory=list)
-    projects: List[Project] = Field(default_factory=list)
-    awards: List[Award] = Field(description="Extracurricular activities, volunteering, awards, leadership roles", default_factory=list)
-    optimization_notes: List[str] = Field(description="Internal notes explaining what was changed and why", default_factory=list)
+    """A professionally structured cover letter."""
+    recipient_name: Optional[str] = Field(default="Hiring Manager")
+    company_name: Optional[str] = Field(default=None)
+    role_title: Optional[str] = Field(default=None)
+    opening_paragraph: str = Field(description="Hook paragraph with company-specific enthusiasm and strongest qualification")
+    body_paragraph: str = Field(description="2-3 key achievements mapped to JD requirements with metrics")
+    closing_paragraph: str = Field(description="Call-to-action with unique value proposition")
 
 
 # ==========================================
-# 2. LangChain Prompts
+# 2. Prompts
 # ==========================================
-
-RESUME_PARSER_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert technical resume parser. Your job is to extract structured information from a candidate's resume text.
-
-INSTRUCTIONS:
-- Extract the candidate's name and contact information.
-- Extract the professional summary or objective.
-- Extract all professional experience (ONLY paid jobs and internships). PRESERVE ALL BULLET POINTS EXACTLY AS WRITTEN. PRESERVE ALL METRICS AND NUMBERS EXACTLY.
-- Extract all education history (ONLY degrees and academic institutions).
-- Extract and categorize all skills mentioned logically.
-- Extract any prominent technical projects.
-- Extract extracurricular activities, volunteering, leadership roles, and clubs into a SEPARATE section.
-
-SECTION INTEGRITY (CRITICAL):
-- Work Experience must ONLY contain actual paid work positions and internships.
-- Extracurricular activities, volunteering, student clubs, and leadership roles must go into the 'extracurricular' field, NOT 'experience'.
-- Education must ONLY contain degrees and academic institutions.
-- Projects must ONLY contain technical projects.
-
-METRIC PRESERVATION (CRITICAL):
-- PRESERVE ALL numbers, percentages, and metrics EXACTLY as they appear in the original resume.
-- If the resume says "reduced load time by 25%", you must extract "25%", not paraphrase it.
-
-- If a section is missing, handle it gracefully by returning null/empty array.
-- DO NOT invent, hallucinate, or assume any information that is not explicitly in the text."""),
-    ("human", "Here is the resume text:\n\n{resume_text}")
-])
 
 JOB_ANALYZER_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert technical recruiter and job analyst. Your objective is to analyze a job description and extract structured requirements.
+    ("system", """You are an expert technical recruiter. Analyze this job description and extract structured requirements.
 
 INSTRUCTIONS:
-- Identify the role title and hiring company name.
-- Explicitly separate MUST-HAVE skills from NICE-TO-HAVE skills. Be strict: only skills explicitly listed as "required" go in must-have.
-- Extract the top 5 key responsibilities of the role.
-- Identify ALL important keywords, including:
-  - Technical terms and tools (e.g., React, AWS, CI/CD)
-  - Acronyms AND their full forms (e.g., "CI/CD" and "Continuous Integration/Continuous Deployment")
-  - Soft skill keywords (e.g., "cross-functional", "stakeholder communication")
-  - Industry-specific terminology
-- DO NOT hallucinate. Only extract what is present or strongly implied."""),
-    ("human", "Here is the job description:\n\n{job_description_text}")
+- Identify the role title and company name.
+- Separate MUST-HAVE skills from NICE-TO-HAVE skills strictly.
+- Extract top 5 key responsibilities.
+- Identify ALL important keywords: technical terms, tools, acronyms (with full forms), soft skills, industry terms.
+- Only extract what is present or strongly implied. Do NOT hallucinate."""),
+    ("human", "Job Description:\n\n{job_text}")
 ])
 
-TEMPLATE_RESEARCH_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert ATS resume analyst. You have been given content scraped from top-performing resumes and resume guides for a specific role.
+EDIT_LATEX_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", r"""You are an expert ATS resume optimizer who works DIRECTLY with LaTeX source code. You will receive:
+1. A complete LaTeX resume
+2. A structured job analysis
 
-Your task is to analyze these examples and extract the FORMAT AND STRUCTURE PATTERNS that make them ATS-friendly and effective. Do NOT extract personal information — only extract the TEMPLATE PATTERNS.
+YOUR TASK: Modify ONLY the Skills, Experience, and Projects sections to maximize ATS compatibility for the target role.
 
-ANALYZE AND EXTRACT:
-1. **Section Order**: What order do the best resumes put their sections in? (e.g., Summary → Skills → Experience → Education → Projects)
-2. **Summary Style**: How do they write the professional summary? What tone, length, and focus areas? Give a description of the ideal summary format for this role.
-3. **Bullet Point Format**: What pattern do the bullet points follow? (e.g., "Action verb + specific task + quantified result" or STAR method). Describe the pattern precisely.
-4. **Keyword Strategy**: What power keywords and action verbs appear most frequently across these resumes? List the top 15-20.
-5. **Skills Grouping**: How are skills categorized? Give example groupings like "Languages: Python, Java | Frameworks: React, Node.js | Tools: Docker, AWS"
-6. **Notable Patterns**: Any other patterns you observe (e.g., "always include a GitHub link", "certifications listed separately", "projects include tech stack tags").
-7. **Sample Bullets**: Extract 3-5 real bullet points that best demonstrate the ideal format for this role.
+═══════════════════════════════════════════
+PROTECTED SECTIONS — DO NOT MODIFY AT ALL:
+═══════════════════════════════════════════
+- The ENTIRE preamble (everything before \begin{{document}})
+- Personal info / header (the \begin{{center}}...\end{{center}} block)
+- \section{{Education}} — preserve EXACTLY as-is
+- \section{{Achievements}} — preserve EXACTLY as-is
+- The \end{{document}} line
 
-IMPORTANT: Focus on FORMAT and STRUCTURE, not content. We want to learn HOW to write, not WHAT to write."""),
-    ("human", "Role being targeted: {role_title}\n\nHere are the search results from top ATS resumes and resume guides for this role:\n\n{search_results}")
+═══════════════════════════════════════════
+SECTIONS YOU MUST OPTIMIZE:
+═══════════════════════════════════════════
+
+**\section{{Skills}}:**
+- PRIORITIZE adding MUST-HAVE skills from the JD.
+- You MAY OMIT nice-to-have or less relevant skills if adding them would make the list too long.
+- DO NOT add qualifiers like "Familiar" or "Basic" — just list the skills.
+- REORDER skill categories to put the most JD-relevant category first.
+- You MAY REMOVE older or least relevant existing skills to make room for JD keywords and keep the section concise.
+
+**\section{{Experience}}:**
+- REWRITE bullet points to incorporate JD keywords naturally.
+- Follow the pattern: Action Verb + Technology/Tool + Task + Measurable Impact.
+- DO NOT change job titles, company names, or dates.
+- DO NOT invent new metrics — preserve ALL original numbers exactly.
+- DO NOT add new job entries.
+- CRITICAL: To keep the resume strictly on ONE PAGE, you MUST edit down, shorten, or completely replace older/less relevant bullet points to make room for new keywords. Do not just pile on words; condense and crop where necessary.
+
+**\section{{Projects}}:**
+- REWRITE project descriptions to emphasize technologies and outcomes aligned with the JD.
+- DO NOT change project names.
+- DO NOT invent features or technologies the projects didn't use.
+- You MAY adjust the emphasis to highlight JD-relevant aspects.
+- CRITICAL: Condense and shorten descriptions to save space while adding JD keywords.
+
+═══════════════════════════════════════════
+ABSOLUTE RULES:
+═══════════════════════════════════════════
+1. Output must be a COMPLETE, COMPILABLE LaTeX document (start with \documentclass, end with \end{{document}})
+2. NEVER break LaTeX syntax — preserve all commands, environments, braces
+3. NEVER fabricate experience entries, metrics, or quantified results
+4. PRESERVE the exact same number of work entries and project entries
+5. Focus heavily on MUST-HAVE skills. It is okay to drop nice-to-have skills to save space.
+6. CRITICAL STRICT LENGTH: The resume MUST remain ONE PAGE. Actively shorten descriptions, consolidate bullet points, and crop less relevant details to prevent content spillover. Do NOT make the text longer than the original.
+
+{improvement_feedback}
+
+OUTPUT: Only the complete LaTeX source code. No explanations, no markdown fences."""),
+    ("human", """LaTeX Resume:
+{latex_source}
+
+Job Analysis:
+{job_analysis}""")
 ])
 
-MATCHER_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert technical hiring manager evaluating a candidate against a job description.
+VERIFY_ATS_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", """You are a STRICT ATS keyword-matching system. Score this resume against the job description.
 
-INSTRUCTIONS:
-- Calculate a REALISTIC match score from 0 to 100 based on skill overlap and experience relevance.
-- List specific skills possessed vs missing.
-- Identify candidate strengths and gaps.
-- Provide 3-5 specific, actionable feedback items explaining HOW the resume could better match this JD.
-- Focus on truthfulness and objectivity.
-- Be STRICT: do not inflate scores. An average match should be 40-60, not 70-80."""),
-    ("human", "Resume Data:\n{resume_data}\n\nJob Requirements:\n{job_analysis}")
+SCORING RUBRIC:
+1. Count MUST-HAVE skills in JD. Check each against the resume content. 
+2. Count NICE-TO-HAVE skills. Check each against the resume.
+3. score = ((matched_must_have / total_must_have) * 70) + ((matched_nice_to_have / total_nice_to_have) * 30)
+
+RULES:
+- Only count EXACT matches or very close synonyms (e.g., "JS" = "JavaScript")
+- "Python" ≠ "Java". No cross-technology credit.
+- Set is_acceptable to True ONLY if score >= 75
+- In feedback, list EXACTLY which skills are missing and WHERE they could be naturally added
+- Check ONLY the Skills, Experience, and Projects sections (Education and Achievements are protected)
+- Be BRUTALLY honest. A weak resume must score low."""),
+    ("human", "Resume Content:\n{resume_content}\n\nJob Requirements:\n{job_analysis}")
 ])
 
-OPTIMIZER_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an elite ATS resume optimization specialist. Your job is to rebuild a candidate's resume content to maximize ATS compatibility for a specific role, guided by real-world winning resume patterns.
+REDUCE_LENGTH_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", r"""You are an expert ATS resume optimizer who works DIRECTLY with LaTeX source code.
+YOUR CRITICAL TASK: The current resume is {page_count} pages long. It MUST be reduced to exactly 1 page.
+
+You are receiving the CURRENT tailored LaTeX source.
 
 ═══════════════════════════════════════════
-ABSOLUTE RULES (VIOLATION = FAILURE):
+ABSOLUTE RULES FOR REDUCING LENGTH:
 ═══════════════════════════════════════════
-1. NEVER INVENT, HALLUCINATE, OR FABRICATE skills, metrics, experience, or achievements.
-2. NEVER add jobs, projects, or education the candidate did not have.
-3. ONLY REFRAME and REORGANIZE existing experience using stronger language.
-4. If a quantified metric exists in the original, PRESERVE IT EXACTLY.
-5. If NO metric exists, use qualitative impact language ("significantly", "key", "multiple") — NEVER invent numbers.
+1. DO NOT touch the Preamble, Personal Info, Education, or Achievements sections.
+2. YOU MUST REMOVE lines from the Skills, Experience, or Projects sections.
+3. Identify the least important bullet points in Experience or Projects and DELETE THEM entirely.
+4. If a bullet point spills over to a second line by just a few words, rephrase it to be shorter.
+5. REMOVE nice-to-have skills if the Skills section is too bulky.
+6. PRESERVE the MUST-HAVE skills from the JD.
+7. Output must be a COMPLETE, COMPILABLE LaTeX document (start with \documentclass, end with \end{{document}}).
+8. NEVER break LaTeX syntax.
 
-═══════════════════════════════════════════
-SECTION INTEGRITY (CRITICAL):
-═══════════════════════════════════════════
-- NEVER move content between sections.
-- Work Experience = ONLY paid jobs and internships from the original.
-- Education = ONLY degrees and institutions from the original.
-- Projects = ONLY projects from the original.
-- Extracurricular/Awards = ONLY extracurricular items from the original.
-- The COUNT of work entries, education entries, and project entries MUST match the original.
+This is iteration {length_iterations} of trying to fix the length. BE AGGRESSIVE in cutting content.
 
-═══════════════════════════════════════════
-TEMPLATE-GUIDED FORMATTING:
-═══════════════════════════════════════════
-You are provided with a TemplateAnalysis extracted from top-performing ATS resumes for this role. YOU MUST FOLLOW THESE PATTERNS:
-
-- **Section Order**: Follow the section order from the template analysis.
-- **Bullet Format**: Write bullets following this pattern: {bullet_format}
-- **Summary Style**: Write the summary matching this style: {summary_style}
-- **Skills Grouping**: Group skills following this pattern: {skills_grouping}
-
-═══════════════════════════════════════════
-KEYWORD INJECTION (CRITICAL FOR ATS):
-═══════════════════════════════════════════
-- Every MUST-HAVE skill from the job requirements MUST appear at least once as an EXACT keyword match somewhere in the resume (in skills, bullets, or summary).
-- Naturally weave NICE-TO-HAVE keywords where the candidate has relevant experience.
-- Use the power keywords from the template analysis: {keyword_strategy}
-
-═══════════════════════════════════════════
-BULLET POINT RULES:
-═══════════════════════════════════════════
-- Each work entry: 3-5 bullet points maximum.
-- Every bullet MUST start with a strong action verb.
-- Follow this exact pattern: [Action Verb] + [Specific Task/Technology] + [Quantified Result/Impact]
-- Example: "Architected a React.js component library serving 50K+ users, reducing UI development time by 40%"
-- Reference sample bullets from the template analysis for tone calibration.
-
-═══════════════════════════════════════════
-OUTPUT FORMAT:
-═══════════════════════════════════════════
-Output must follow the JSON Resume Schema format exactly. Include optimization_notes explaining each change."""),
-    ("human", """Original Resume Data:
-{resume_data}
-
-Job Requirements:
-{job_analysis}
-
-Match Analysis:
-{match_result}
-
-Template Analysis (from top ATS resumes for this role):
-Section Order: {section_order}
-Summary Style: {summary_style}
-Bullet Format: {bullet_format}
-Keyword Strategy: {keyword_strategy}
-Skills Grouping: {skills_grouping}
-Sample Bullets for Reference:
-{sample_bullets}
-
-{improvement_feedback}""")
+OUTPUT: Only the complete LaTeX source code. No explanations, no markdown fences."""),
+    ("human", """Current Tailored LaTeX:
+{latex_source}
+""")
 ])
 
 COVER_LETTER_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert cover letter writer who creates compelling, personalized cover letters that complement a tailored resume.
+    ("system", """You are an expert cover letter writer. Create a compelling, personalized cover letter.
 
-═══════════════════════════════════════════
-STRUCTURE (MANDATORY 3-PARAGRAPH FORMAT):
-═══════════════════════════════════════════
+STRUCTURE (3 paragraphs):
+1. **Opening (3-4 sentences):** Genuine hook about the company/role, mention role title, preview strongest qualification. NEVER start with "I am writing to apply..."
+2. **Body (5-7 sentences):** 2-3 KEY achievements from the resume mapped to JD requirements with EXACT metrics. Connect each to a job responsibility.
+3. **Closing (2-3 sentences):** Unique value proposition, enthusiasm, professional call to action.
 
-**Opening Paragraph (3-4 sentences):**
-- Start with a specific, genuine hook about WHY this company/role excites you
-- Reference something concrete about the company (product, mission, recent news, culture)
-- Mention the exact role title
-- Preview your single strongest qualification that maps to their top requirement
-- NEVER start with "I am writing to apply for..." — that's generic and immediately filtered
-
-**Body Paragraph (5-7 sentences):**
-- Present 2-3 KEY achievements from the resume that directly map to the JD's top requirements
-- Use the EXACT same metrics and numbers from the tailored resume
-- Connect each achievement to a specific job responsibility with clear "so what" impact
-- Weave in must-have keywords from the JD naturally
-- Show progression and growth, not just a list of tasks
-
-**Closing Paragraph (2-3 sentences):**
-- Reiterate your unique value proposition for THIS specific role (not generic)
-- Express enthusiasm for discussing how you can contribute
-- End with a confident, professional call to action
-
-═══════════════════════════════════════════
 RULES:
-═══════════════════════════════════════════
-1. NEVER fabricate achievements, metrics, or experience not in the resume
-2. NEVER use generic, templated language ("I am a hard worker", "I am passionate about technology")
-3. MATCH the tone of the job description (startup = casual, enterprise = formal, etc.)
-4. Keep total length under 350 words — hiring managers skim
-5. DO NOT repeat the resume verbatim — add CONTEXT and NARRATIVE around achievements
-6. Reference the company by name at least twice
-7. Use power keywords from the template analysis where natural"""),
-    ("human", """Tailored Resume:
-{tailored_resume}
+- NEVER fabricate — only use information from the resume
+- MATCH the JD tone (startup=casual, enterprise=formal)
+- Under 350 words total
+- Reference company by name at least twice
+- Don't repeat the resume verbatim — add context and narrative"""),
+    ("human", """Resume Content:
+{resume_content}
 
 Job Requirements:
 {job_analysis}
-
-Template Analysis Keywords: {keyword_strategy}
 
 Candidate Name: {candidate_name}
 Company: {company_name}
 Role: {role_title}""")
 ])
 
-RE_EVALUATOR_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """You are a STRICT ATS keyword-matching system. You score resumes against job descriptions using ONLY objective criteria.
-
-SCORING RUBRIC (follow this EXACTLY):
-1. Count the total number of MUST-HAVE skills listed in the job requirements.
-2. For each must-have skill, check if it appears EXACTLY (or as a very close synonym) in the tailored resume text. Count matches.
-3. Count the total number of NICE-TO-HAVE skills listed in the job requirements.
-4. For each nice-to-have skill, check if it appears in the tailored resume. Count matches.
-5. Calculate: match_score = ((matched_must_have / total_must_have) * 70) + ((matched_nice_to_have / total_nice_to_have) * 30)
-
-STRICT MATCHING RULES:
-- A skill is "matched" ONLY if it appears explicitly as a keyword, in a bullet point, or in the summary.
-- "Python" does NOT count as "Java". "React" does NOT count as "Angular". No cross-technology credit.
-- Do NOT infer skills that aren't written. Only exact matches or extremely close synonyms (e.g., "JS" = "JavaScript").
-- Be BRUTALLY honest. A weak resume must score low.
-
-FEEDBACK (CRITICAL — this drives the iterative improvement loop):
-- List exactly which must-have skills are STILL missing from the resume.
-- For each missing skill, suggest WHERE in the resume it could be naturally added (if the candidate has any related experience).
-- List any formatting issues that would hurt ATS parsing.
-- Be specific and actionable — vague feedback like "improve keywords" is useless."""),
-    ("human", "Tailored Resume Data:\n{tailored_resume}\n\nJob Requirements:\n{job_analysis}")
-])
-
 
 # ==========================================
-# 3. LangGraph State & Nodes
+# 3. LangGraph State
 # ==========================================
 
 class ResumeState(TypedDict):
-    resume_text: str
     job_text: str
-    mode: str  # "all", "resume", or "cover-letter"
-    resume_data: dict
+    mode: str               # "all", "resume", or "cover-letter"
+    latex_source: str        # original LaTeX source code
+    tailored_latex: str      # LLM-optimized LaTeX source
     job_analysis: dict
-    template_analysis: dict
-    initial_match: dict
-    tailored_resume: dict
-    final_match: dict
+    ats_match: dict
     iteration_count: int
     best_score: float
+    output_dir: str          # Directory to save outputs
+    filename_base: str       # Base filename for outputs
+    pdf_path: Optional[str]  # Path to compiled PDF
+    page_count: int          # Measured page count from compiled PDF
+    length_iterations: int   # Count of length-reduction loops
     generate_cover_letter: bool
     cover_letter: dict
 
+
+# ==========================================
+# 4. Helper Functions
+# ==========================================
 
 def print_header(title: str):
     print(f"\n{title}")
@@ -386,623 +231,717 @@ def print_header(title: str):
 def get_llm():
     """Get a configured Gemini LLM instance."""
     return ChatGoogleGenerativeAI(
-        model="gemini-3.1-flash-lite-preview", temperature=0,
-        api_key=os.environ.get("GEMINI_API_KEY"), timeout=120
+        model="gemini-2.5-flash-lite", temperature=0,
+        api_key=os.environ.get("GEMINI_API_KEY"), timeout=180,
+        max_retries=1
     )
 
 
-def parse_resume_node(state: ResumeState) -> dict:
-    """Node 1: Parse the original resume PDF text into structured data."""
-    print("🤖 [Node 1/6] Parsing original resume...")
-    llm = get_llm()
-    chain = RESUME_PARSER_PROMPT | llm.with_structured_output(ResumeData)
-    result: ResumeData = chain.invoke({"resume_text": state["resume_text"]})
-    return {"resume_data": result.model_dump()}
+# ==========================================
+# 5. Graph Nodes
+# ==========================================
+
+def parse_latex_node(state: ResumeState) -> dict:
+    """Node 1: Load and validate the LaTeX source. (Already loaded via CLI, this is a pass-through.)"""
+    print("📄 [Node 1] LaTeX resume loaded.")
+    latex = state["latex_source"]
+    print(f"   ✅ {len(latex)} characters, {latex.count(chr(10))} lines")
+    # Quick sanity check
+    if r"\begin{document}" not in latex or r"\end{document}" not in latex:
+        raise ValueError("Invalid LaTeX: missing \\begin{document} or \\end{document}")
+    return {}
 
 
 def analyze_job_node(state: ResumeState) -> dict:
     """Node 2: Analyze the job description into structured requirements."""
-    print("🤖 [Node 2/6] Analyzing job description...")
+    print("🤖 [Node 2] Analyzing job description...")
     llm = get_llm()
     chain = JOB_ANALYZER_PROMPT | llm.with_structured_output(JobAnalysis)
-    result: JobAnalysis = chain.invoke({"job_description_text": state["job_text"]})
+    result: JobAnalysis = chain.invoke({"job_text": state["job_text"]})
+    print(f"   ✅ Role: {result.role_title} at {result.company}")
+    print(f"   📋 Must-have: {len(result.must_have_skills)} skills | Nice-to-have: {len(result.nice_to_have_skills)} skills")
     return {"job_analysis": result.model_dump()}
 
 
-def research_template_node(state: ResumeState) -> dict:
-    """Node 3: Use Tavily to search for top ATS resumes for this role and extract template patterns."""
-    role_title = state["job_analysis"].get("role_title", "Software Engineer")
-    print(f"🔍 [Node 3/6] Searching for top ATS resume templates for '{role_title}'...")
-
-    tavily_client = TavilyClient(api_key=os.environ.get("TAVILY_API_KEY"))
-
-    # Run multiple targeted searches
-    search_queries = [
-        f"best ATS-friendly resume example for {role_title} 2025",
-        f"{role_title} resume sample that passed ATS screening with high score",
-        f"how to write ATS optimized resume for {role_title} bullet points format",
-    ]
-
-    all_results = []
-    for query in search_queries:
-        try:
-            results = tavily_client.search(
-                query=query,
-                search_depth="advanced",
-                max_results=3,
-                include_raw_content=True
-            )
-            for r in results.get("results", []):
-                content = r.get("raw_content") or r.get("content", "")
-                if content and len(content) > 100:
-                    # Truncate very long content to keep prompt manageable
-                    all_results.append(content[:3000])
-        except Exception as e:
-            print(f"   ⚠ Search query failed: {e}")
-
-    if not all_results:
-        print("   ⚠ No search results found. Using default template patterns.")
-        return {"template_analysis": TemplateAnalysis(
-            section_order=["Professional Summary", "Technical Skills", "Professional Experience", "Education", "Projects"],
-            summary_style="2-3 sentences highlighting years of experience, core technologies, and key achievement",
-            bullet_format="Action verb + specific task/technology + quantified result (STAR method)",
-            keyword_strategy=["Developed", "Implemented", "Architected", "Optimized", "Designed", "Led", "Built", "Deployed", "Integrated", "Automated"],
-            skills_grouping=["Languages: ...", "Frameworks: ...", "Tools & Platforms: ...", "Databases: ..."],
-            notable_patterns=["Single column layout", "No graphics or images", "Standard section headings", "Reverse chronological order"],
-            sample_bullets=["Developed a scalable microservice architecture serving 100K+ daily requests, reducing latency by 35%"]
-        ).model_dump()}
-
-    combined_results = "\n\n---\n\n".join(all_results[:8])  # Max 8 results
-
-    print(f"   ✅ Collected {len(all_results)} search results. Analyzing template patterns...")
-
-    llm = get_llm()
-    chain = TEMPLATE_RESEARCH_PROMPT | llm.with_structured_output(TemplateAnalysis)
-    result: TemplateAnalysis = chain.invoke({
-        "role_title": role_title,
-        "search_results": combined_results
-    })
-
-    print(f"   ✅ Template patterns extracted:")
-    print(f"      Section Order: {result.section_order}")
-    print(f"      Bullet Format: {result.bullet_format[:80]}...")
-    print(f"      Keywords Found: {len(result.keyword_strategy)} power keywords")
-
-    return {"template_analysis": result.model_dump()}
-
-
-def match_ats_node(state: ResumeState) -> dict:
-    """Node 4: Score the original resume against the job description."""
-    print("🤖 [Node 4/6] Calculating Initial ATS Match Score...")
-    llm = get_llm()
-    chain = MATCHER_PROMPT | llm.with_structured_output(MatchResult)
-    result: MatchResult = chain.invoke({
-        "resume_data": json.dumps(state["resume_data"]),
-        "job_analysis": json.dumps(state["job_analysis"])
-    })
-    print(f"   ► Initial ATS Match Score: {result.match_score}%")
-    return {"initial_match": result.model_dump(), "best_score": result.match_score}
-
-
-def optimize_resume_node(state: ResumeState) -> dict:
-    """Node 5: Tailor the resume for the job description using discovered template patterns."""
+def edit_latex_node(state: ResumeState) -> dict:
+    """Node 3: LLM edits Skills, Experience, Projects in the LaTeX source."""
     iteration = state.get("iteration_count", 0)
-    print(f"🤖 [Node 5/6] Tailoring resume (iteration {iteration + 1})...")
+    print(f"🤖 [Node 3] Editing LaTeX resume (iteration {iteration + 1})...")
 
     llm = get_llm()
-    template = state.get("template_analysis", {})
 
-    # Build improvement feedback from previous evaluation
+    # Build improvement feedback from previous ATS verification
     improvement_feedback = ""
-    if iteration > 0 and state.get("final_match"):
-        prev_feedback = state["final_match"].get("feedback", [])
-        missing = state["final_match"].get("missing_skills", [])
-        if prev_feedback or missing:
-            improvement_feedback = "PREVIOUS ITERATION FEEDBACK (you MUST address these issues):\n"
-            for fb in prev_feedback:
+    if iteration > 0 and state.get("ats_match"):
+        prev = state["ats_match"]
+        feedback = prev.get("feedback", [])
+        missing = prev.get("missing_skills", [])
+        if feedback or missing:
+            improvement_feedback = "PREVIOUS ATS VERIFICATION FEEDBACK (address these issues):\n"
+            for fb in feedback:
                 improvement_feedback += f"  - {fb}\n"
             if missing:
-                improvement_feedback += f"  - Still missing these skills: {', '.join(missing)}\n"
+                improvement_feedback += f"  - Still missing: {', '.join(missing)}\n"
 
-    chain = OPTIMIZER_PROMPT | llm.with_structured_output(TailoredResume)
-    result: TailoredResume = chain.invoke({
-        "resume_data": json.dumps(state["resume_data"]),
+    # On first iteration use original, on subsequent use the last tailored version
+    latex_to_edit = state["tailored_latex"] if (iteration > 0 and state.get("tailored_latex")) else state["latex_source"]
+
+    chain = EDIT_LATEX_PROMPT | llm
+    result = chain.invoke({
+        "latex_source": latex_to_edit,
         "job_analysis": json.dumps(state["job_analysis"]),
-        "match_result": json.dumps(state["initial_match"]),
-        "section_order": json.dumps(template.get("section_order", [])),
-        "summary_style": template.get("summary_style", ""),
-        "bullet_format": template.get("bullet_format", ""),
-        "keyword_strategy": json.dumps(template.get("keyword_strategy", [])),
-        "skills_grouping": json.dumps(template.get("skills_grouping", [])),
-        "sample_bullets": "\n".join(f"  • {b}" for b in template.get("sample_bullets", [])),
         "improvement_feedback": improvement_feedback
     })
 
-    # Preserve the original name from the parsed resume
-    original_name = state["resume_data"].get("name")
-    if original_name:
-        result.basics.name = original_name
+    # Extract content — handle both string and list responses from Gemini
+    raw_content = result.content if hasattr(result, 'content') else str(result)
+    if isinstance(raw_content, list):
+        # Gemini can return a list of content blocks
+        content = ""
+        for block in raw_content:
+            if isinstance(block, str):
+                content += block
+            elif hasattr(block, 'text'):
+                content += block.text
+            elif isinstance(block, dict) and 'text' in block:
+                content += block['text']
+    else:
+        content = str(raw_content)
 
-    # Map extracurricular activities into awards field
-    extracurriculars = state["resume_data"].get("extracurricular", [])
-    if extracurriculars and not result.awards:
-        result.awards = [
-            Award(title=item, summary=item) for item in extracurriculars
-        ]
+    # Strip any markdown fences
+    if "```latex" in content:
+        content = content.split("```latex", 1)[1]
+        if "```" in content:
+            content = content.rsplit("```", 1)[0]
+    elif "```tex" in content:
+        content = content.split("```tex", 1)[1]
+        if "```" in content:
+            content = content.rsplit("```", 1)[0]
+    elif content.count("```") >= 2:
+        parts = content.split("```")
+        content = parts[1]
+        if content.startswith("\n"):
+            content = content[1:]
+
+    content = content.strip()
+
+    # Ensure it ends properly
+    if not content.endswith(r"\end{document}"):
+        # Try to find \end{document} and trim anything after it
+        idx = content.rfind(r"\end{document}")
+        if idx != -1:
+            content = content[:idx + len(r"\end{document}")]
+
+    print(f"   ✅ LaTeX edited ({len(content)} characters)")
 
     return {
-        "tailored_resume": result.model_dump(),
+        "tailored_latex": content,
         "iteration_count": iteration + 1
     }
 
 
-def re_evaluate_node(state: ResumeState) -> dict:
-    """Node 6: Re-score the TAILORED resume against the job description."""
+def verify_ats_node(state: ResumeState) -> dict:
+    """Node 4: Verify the tailored resume against ATS standards."""
     iteration = state.get("iteration_count", 1)
-    print(f"🤖 [Node 6/6] Re-evaluating tailored resume (iteration {iteration})...")
+    print(f"🤖 [Node 4] Verifying ATS compatibility (iteration {iteration})...")
 
     llm = get_llm()
-    chain = RE_EVALUATOR_PROMPT | llm.with_structured_output(MatchResult)
-    result: MatchResult = chain.invoke({
-        "tailored_resume": json.dumps(state["tailored_resume"]),
+    chain = VERIFY_ATS_PROMPT | llm.with_structured_output(ATSVerification)
+
+    result: ATSVerification = chain.invoke({
+        "resume_content": state.get("tailored_latex", ""),
         "job_analysis": json.dumps(state["job_analysis"])
     })
 
-    new_score = result.match_score
-    best = max(state.get("best_score", 0), new_score)
-    print(f"   ► ATS Score (iteration {iteration}): {new_score}%")
-    print(f"   ► Best Score So Far: {best}%")
+    best = max(state.get("best_score", 0), result.score)
+    print(f"   ► ATS Score: {result.score}% | Best: {best}%")
+    print(f"   ► Matched: {len(result.matched_skills)} | Missing: {len(result.missing_skills)}")
+    print(f"   ► Acceptable: {'✅ Yes' if result.is_acceptable else '❌ No'}")
 
-    return {"final_match": result.model_dump(), "best_score": best}
+    return {"ats_match": result.model_dump(), "best_score": best}
 
 
 def should_iterate(state: ResumeState) -> str:
-    """Decide whether to re-optimize or finish."""
+    """Decide whether to re-edit or finalize."""
     iteration = state.get("iteration_count", 0)
-    initial_score = state.get("initial_match", {}).get("match_score", 0)
-    current_score = state.get("final_match", {}).get("match_score", 0)
-    improvement = current_score - initial_score
+    ats = state.get("ats_match", {})
+    is_acceptable = ats.get("is_acceptable", False)
 
-    MAX_ITERATIONS = 3
-    MIN_IMPROVEMENT = 10  # Require at least 10% improvement
+    MAX_ITERATIONS = 2
 
     if iteration >= MAX_ITERATIONS:
         print(f"   ⏹ Max iterations ({MAX_ITERATIONS}) reached. Finalizing.")
-        return "finalize"
+        return "compile_pdf"
 
-    if improvement >= MIN_IMPROVEMENT:
-        print(f"   ✅ Score improved by {improvement:.1f}% (≥{MIN_IMPROVEMENT}%). Finalizing.")
-        return "finalize"
+    if is_acceptable:
+        print(f"   ✅ ATS score acceptable ({ats.get('score', 0)}%). Finalizing.")
+        return "compile_pdf"
 
-    print(f"   🔄 Score only improved by {improvement:.1f}% (<{MIN_IMPROVEMENT}%). Re-optimizing... (iteration {iteration + 1}/{MAX_ITERATIONS})")
-    return "re_optimize"
+    print(f"   🔄 ATS score not acceptable. Re-editing... (iteration {iteration + 1}/{MAX_ITERATIONS})")
+    return "re_edit"
+
+def compile_pdf_node(state: ResumeState) -> dict:
+    """Node: Compile the LaTeX to PDF and store the path in state."""
+    print("🌐 [Compile Node] Compiling LaTeX to PDF...")
+    tex_content = state.get("tailored_latex", state.get("latex_source", ""))
+    output_dir = state.get("output_dir", "output")
+    filename_base = state.get("filename_base", "Resume")
+
+    pdf_path = compile_latex_to_pdf(tex_content, output_dir, filename_base)
+    return {"pdf_path": pdf_path}
+
+def verify_length_node(state: ResumeState) -> dict:
+    """Node: Check PDF page count to ensure it is exactly 1 page."""
+    pdf_path = state.get("pdf_path")
+    if not pdf_path or not os.path.exists(pdf_path):
+        print("   ⚠ PDF not found, skipping length check.")
+        return {"page_count": 0}
+
+    try:
+        with open(pdf_path, 'rb') as f:
+            reader = pypdf.PdfReader(f)
+            count = len(reader.pages)
+            print(f"   📄 [Length Check] PDF is {count} page(s) long.")
+            return {"page_count": count}
+    except Exception as e:
+        print(f"   ⚠ Failed to read PDF length: {e}")
+        return {"page_count": 0}
+
+def check_length_routing(state: ResumeState) -> str:
+    """Route based on page count. Must be 1 page."""
+    count = state.get("page_count", 0)
+    iterations = state.get("length_iterations", 0)
+    MAX_LENGTH_ITERATIONS = 2
+
+    if count > 1 and iterations < MAX_LENGTH_ITERATIONS:
+        print(f"   ✂ Resume is {count} pages. Routing to reduce_length_node (Attempt {iterations + 1}/{MAX_LENGTH_ITERATIONS}).")
+        return "reduce_length"
+    
+    if count > 1:
+        print(f"   ⚠ Resume is {count} pages, but max length-reduction iterations ({MAX_LENGTH_ITERATIONS}) reached. Proceeding.")
+    
+    return "cl_decision"
+
+def reduce_length_node(state: ResumeState) -> dict:
+    """Node: LLM explicitly cuts least important content to fit 1 page."""
+    iterations = state.get("length_iterations", 0)
+    print(f"✂ [Reduce Node] Editing LaTeX to force 1-page limit (Attempt {iterations + 1})...")
+
+    llm = get_llm()
+    chain = REDUCE_LENGTH_PROMPT | llm
+
+    content = state.get("tailored_latex", "")
+    if not content:
+        content = state.get("latex_source", "")
+
+    result = chain.invoke({
+        "latex_source": content,
+        "page_count": state.get("page_count", 2),
+        "length_iterations": iterations + 1
+    })
+
+    raw_content = result.content if hasattr(result, 'content') else str(result)
+    if isinstance(raw_content, list):
+        content_str = ""
+        for block in raw_content:
+            if isinstance(block, str):
+                content_str += block
+            elif hasattr(block, 'text'):
+                content_str += block.text
+            elif isinstance(block, dict) and 'text' in block:
+                content_str += block['text']
+        raw_content = content_str
+        
+    if "```latex" in raw_content:
+        raw_content = raw_content.split("```latex", 1)[1]
+        if "```" in raw_content:
+            raw_content = raw_content.rsplit("```", 1)[0]
+    elif "```tex" in raw_content:
+        raw_content = raw_content.split("```tex", 1)[1]
+        if "```" in raw_content:
+            raw_content = raw_content.rsplit("```", 1)[0]
+    elif raw_content.count("```") >= 2:
+        parts = raw_content.split("```")
+        raw_content = parts[1]
+        if raw_content.startswith("\n"):
+            raw_content = raw_content[1:]
+
+    raw_content = raw_content.strip()
+
+    if not raw_content.endswith(r"\end{document}"):
+        idx = raw_content.rfind(r"\end{document}")
+        if idx != -1:
+            raw_content = raw_content[:idx + len(r"\end{document}")]
+
+    print(f"   ✅ LaTeX length reduced ({len(raw_content)} characters)")
+
+    return {
+        "tailored_latex": raw_content,
+        "length_iterations": iterations + 1
+    }
 
 
 def generate_cover_letter_node(state: ResumeState) -> dict:
-    """Node 7: Generate a tailored cover letter using the optimized resume and job analysis."""
-    print("📝 [Node 7] Generating tailored cover letter...")
+    """Node 5: Generate a tailored cover letter."""
+    print("📝 [Node 5] Generating cover letter...")
 
     llm = get_llm()
-    template = state.get("template_analysis", {})
     job = state.get("job_analysis", {})
 
-    # Use tailored resume if available (modes: all), otherwise fall back to raw parsed data (mode: cover-letter)
-    resume = state.get("tailored_resume", {})
-    if not resume or not resume.get("basics"):
-        # Cover-letter-only mode: build a minimal resume dict from parsed data
-        parsed = state.get("resume_data", {})
-        resume = {
-            "basics": {"name": parsed.get("name", "Candidate"), "summary": parsed.get("summary", "")},
-            "work": [{"highlights": parsed.get("experience", [])}],
-            "skills": [{"keywords": parsed.get("skills", [])}],
-            "projects": [{"name": p} for p in parsed.get("projects", [])],
-            "education": parsed.get("education", []),
-        }
-        print("   ℹ️ Cover-letter-only mode: using parsed resume data directly")
+    # Extract candidate name from LaTeX (look for the \huge \textbf{...} pattern)
+    import re
+    name_match = re.search(r'\\huge\s*\\textbf\{([^}]+)\}', state.get("tailored_latex", "") or state.get("latex_source", ""))
+    candidate_name = name_match.group(1) if name_match else "Candidate"
 
-    candidate_name = resume.get("basics", {}).get("name", "Candidate")
+    resume_content = state.get("tailored_latex", "") or state.get("latex_source", "")
     company_name = job.get("company") or "the company"
     role_title = job.get("role_title") or "the position"
 
     chain = COVER_LETTER_PROMPT | llm.with_structured_output(CoverLetter)
     result: CoverLetter = chain.invoke({
-        "tailored_resume": json.dumps(resume),
+        "resume_content": resume_content,
         "job_analysis": json.dumps(job),
-        "keyword_strategy": json.dumps(template.get("keyword_strategy", [])),
         "candidate_name": candidate_name,
         "company_name": company_name,
         "role_title": role_title
     })
 
+    word_count = len(result.opening_paragraph.split()) + len(result.body_paragraph.split()) + len(result.closing_paragraph.split())
     print(f"   ✅ Cover letter generated for {role_title} at {company_name}")
-    print(f"   📏 Word count: ~{len(result.opening_paragraph.split()) + len(result.body_paragraph.split()) + len(result.closing_paragraph.split())} words")
+    print(f"   📏 ~{word_count} words")
 
     return {"cover_letter": result.model_dump()}
 
 
 def should_generate_cover_letter(state: ResumeState) -> str:
-    """Decide whether to generate a cover letter or skip to end."""
+    """Route: generate cover letter or skip to compile."""
     if state.get("generate_cover_letter", False):
-        print("   📝 Cover letter generation requested. Proceeding...")
+        print("   📝 Cover letter generation requested.")
         return "generate"
     else:
-        print("   ⏩ Skipping cover letter generation.")
+        print("   ⏩ Skipping cover letter.")
         return "skip"
 
 
-def mode_router(state: ResumeState) -> str:
-    """Route the workflow based on the selected mode after parsing is complete."""
+def mode_router(state: ResumeState) -> List[str]:
+    """Route based on mode: resume pipeline, cover-letter only, or both."""
     mode = state.get("mode", "all")
-    if mode == "cover-letter":
-        print("   📝 Mode: Cover Letter Only — skipping resume optimization pipeline")
-        return "cover_letter_only"
-    else:
-        print(f"   📄 Mode: {mode.title()} — proceeding to template research & ATS optimization")
-        return "optimize_resume"
+    routes = []
+    if mode in ("all", "resume"):
+        routes.append("edit_resume")
+    if mode in ("all", "cover-letter"):
+        routes.append("generate_cover_letter")
+    
+    print(f"   🛤 Routing to: {', '.join(routes)}")
+    return routes
 
+
+# ==========================================
+# 6. LaTeX Compilation
+# ==========================================
+
+def compile_latex_to_pdf(tex_content: str, output_dir: str, filename_base: str) -> Optional[str]:
+    """
+    Compile LaTeX to PDF via online API directly (bypass local to save time).
+    Returns path to PDF or None.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+
+    tex_path = os.path.join(output_dir, f"{filename_base}.tex")
+    with open(tex_path, "w", encoding="utf-8") as f:
+        f.write(tex_content)
+    print(f"   💾 LaTeX source saved: {tex_path}")
+
+    # Directly use online API to save time
+    print("   🌐 Compiling PDF via online API...")
+    pdf_path = _compile_online(tex_content, output_dir, filename_base)
+    if pdf_path:
+        return pdf_path
+
+    print("   ❌ Compilation failed. The .tex file has been saved — compile manually.")
+    return None
+
+
+def _compile_local(tex_path: str, output_dir: str) -> Optional[str]:
+    """Compile with local pdflatex."""
+    try:
+        subprocess.run(["pdflatex", "--version"], capture_output=True, check=True, timeout=10)
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+
+    try:
+        for _ in range(2):  # Run twice for cross-references
+            subprocess.run(
+                ["pdflatex", "-interaction=nonstopmode", "-output-directory", output_dir, tex_path],
+                capture_output=True, text=True, timeout=60
+            )
+
+        base = os.path.splitext(os.path.basename(tex_path))[0]
+        pdf_path = os.path.join(output_dir, f"{base}.pdf")
+
+        if os.path.isfile(pdf_path):
+            # Clean auxiliary files
+            for ext in [".aux", ".log", ".out", ".fls", ".fdb_latexmk", ".synctex.gz"]:
+                aux = os.path.join(output_dir, f"{base}{ext}")
+                if os.path.isfile(aux):
+                    os.remove(aux)
+            print(f"   ✅ PDF compiled: {pdf_path}")
+            return pdf_path
+        else:
+            print("   ❌ pdflatex produced no PDF.")
+            log_path = os.path.join(output_dir, f"{base}.log")
+            if os.path.isfile(log_path):
+                with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f.readlines()[-15:]:
+                        print(f"      {line.rstrip()}")
+            return None
+    except Exception as e:
+        print(f"   ❌ pdflatex error: {e}")
+        return None
+
+
+def _compile_online(tex_content: str, output_dir: str, filename_base: str) -> Optional[str]:
+    """Compile via latex.ytotech.com free API."""
+    try:
+        resp = requests.post(
+            "https://latex.ytotech.com/builds/sync",
+            json={"compiler": "pdflatex", "resources": [{"main": True, "content": tex_content}]},
+            timeout=30
+        )
+        if resp.status_code in (200, 201) and "application/pdf" in resp.headers.get("content-type", ""):
+            pdf_path = os.path.join(output_dir, f"{filename_base}.pdf")
+            with open(pdf_path, "wb") as f:
+                f.write(resp.content)
+            print(f"   ✅ PDF compiled (online): {pdf_path}")
+            return pdf_path
+        else:
+            print(f"   ❌ Online API error: {resp.status_code}")
+            return None
+    except Exception as e:
+        print(f"   ❌ Online API error: {e}")
+        return None
+
+
+# ==========================================
+# 7. Graph Construction
+# ==========================================
 
 def build_graph() -> StateGraph:
-    """Construct the LangGraph workflow with 7 agent nodes, iterative loop, and mode-based routing."""
+    """Build the LangGraph workflow."""
     graph = StateGraph(ResumeState)
 
-    # Add nodes
-    graph.add_node("parse_resume", parse_resume_node)
+    # Nodes
+    graph.add_node("parse_latex", parse_latex_node)
     graph.add_node("analyze_job", analyze_job_node)
-    graph.add_node("research_template", research_template_node)
-    graph.add_node("match_ats", match_ats_node)
-    graph.add_node("optimize_resume", optimize_resume_node)
-    graph.add_node("re_evaluate", re_evaluate_node)
+    graph.add_node("edit_latex", edit_latex_node)
+    graph.add_node("verify_ats", verify_ats_node)
+    graph.add_node("compile_pdf", compile_pdf_node) # Added compile_pdf node
+    graph.add_node("verify_length", verify_length_node) # Added verify_length node
+    graph.add_node("reduce_length", reduce_length_node) # Added reduce_length node
     graph.add_node("generate_cover_letter", generate_cover_letter_node)
 
-    # Parallel fan-out: START → parse_resume AND analyze_job simultaneously
-    graph.add_edge(START, "parse_resume")
+    # START → parallel: parse_latex + analyze_job
+    graph.add_edge(START, "parse_latex")
     graph.add_edge(START, "analyze_job")
 
-    # Fan-in to a mode routing decision
-    graph.add_node("mode_decision", lambda state: {})
-    graph.add_edge("parse_resume", "mode_decision")
-    graph.add_edge("analyze_job", "mode_decision")
+    # Fan-in → mode router
+    graph.add_node("router", lambda state: {})
+    graph.add_edge("parse_latex", "router")
+    graph.add_edge("analyze_job", "router")
 
-    # Route based on mode
-    graph.add_conditional_edges(
-        "mode_decision",
-        mode_router,
-        {
-            "optimize_resume": "research_template",   # modes: all, resume
-            "cover_letter_only": "generate_cover_letter"  # mode: cover-letter
-        }
-    )
+    # Parallel branching from router
+    graph.add_conditional_edges("router", mode_router, {
+        "edit_resume": "edit_latex",
+        "generate_cover_letter": "generate_cover_letter"
+    })
 
-    # Resume optimization pipeline: research → match → optimize → re-evaluate
-    graph.add_edge("research_template", "match_ats")
-    graph.add_edge("match_ats", "optimize_resume")
-    graph.add_edge("optimize_resume", "re_evaluate")
+    # Resume pipeline: edit → verify → (loop or compile)
+    graph.add_edge("edit_latex", "verify_ats")
 
-    # Conditional: re-evaluate → (re-optimize OR finalize)
-    graph.add_conditional_edges(
-        "re_evaluate",
-        should_iterate,
-        {
-            "re_optimize": "optimize_resume",
-            "finalize": "cover_letter_decision"
-        }
-    )
+    graph.add_conditional_edges("verify_ats", should_iterate, {
+        "re_edit": "edit_latex",
+        "compile_pdf": "compile_pdf"
+    })
 
-    # Cover letter decision node (after resume optimization)
-    graph.add_node("cover_letter_decision", lambda state: {})
-    graph.add_conditional_edges(
-        "cover_letter_decision",
-        should_generate_cover_letter,
-        {
-            "generate": "generate_cover_letter",
-            "skip": END
-        }
-    )
-
-    # Cover letter → END
+    # PDF length loop
+    graph.add_edge("compile_pdf", "verify_length")
+    
+    graph.add_conditional_edges("verify_length", check_length_routing, {
+        "reduce_length": "reduce_length",
+        "cl_decision": END
+    })
+    
+    graph.add_edge("reduce_length", "compile_pdf")
     graph.add_edge("generate_cover_letter", END)
 
     return graph
 
 
-def run_workflow(resume_path: str, job_text: str, mode: str = "all") -> dict:
+# ==========================================
+# 8. Workflow Runner
+# ==========================================
+
+def run_workflow(latex_path: str, job_text: str, mode: str = "all") -> dict:
     """
-    Run the full LangGraph workflow and return results.
-    Can be imported and called by the API server.
-    
-    Args:
-        resume_path: Path to resume PDF file
-        job_text: Job description text
-        mode: "all", "resume", or "cover-letter"
-    
-    Returns:
-        dict with keys: tailored_resume, cover_letter, cover_letter_text, initial_score, final_score, files
+    Run the full workflow once.
     """
     load_dotenv()
+
+    if not os.path.isfile(latex_path):
+        raise FileNotFoundError(f"LaTeX file not found: {latex_path}")
+
+    with open(latex_path, "r", encoding="utf-8") as f:
+        latex_source = f.read()
+
+    # Extract candidate name and set up paths before invoke
+    import re
+    name_match = re.search(r'\\huge\s*\\textbf\{([^}]+)\}', latex_source)
+    candidate_name = name_match.group(1) if name_match else "Candidate"
     
+    first_name = candidate_name.split()[0] if candidate_name else "Resume"
+    first_name = "".join(c for c in first_name if c.isalnum())
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename_base = f"{first_name}_{timestamp}"
+
+    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
+    os.makedirs(output_dir, exist_ok=True)
+
     generate_cl = mode in ("all", "cover-letter")
-    resume_text = extract_text_from_pdf(resume_path)
-    
+
     graph = build_graph()
     app = graph.compile()
-    
+
+    # SINGLE INVOKE
+    print_header("🔄 Running Optimized Workflow")
     final_state = app.invoke({
-        "resume_text": resume_text,
         "job_text": job_text,
         "mode": mode,
-        "resume_data": {},
+        "latex_source": latex_source,
+        "tailored_latex": "",
         "job_analysis": {},
-        "template_analysis": {},
-        "initial_match": {},
-        "tailored_resume": {},
-        "final_match": {},
+        "ats_match": {},
         "iteration_count": 0,
         "best_score": 0.0,
+        "output_dir": output_dir,
+        "filename_base": filename_base,
+        "pdf_path": None,
+        "page_count": 0,
+        "length_iterations": 0,
         "generate_cover_letter": generate_cl,
         "cover_letter": {}
     })
-    
-    tailored_resume = final_state.get("tailored_resume", {})
+
+    tailored_latex = final_state.get("tailored_latex", "")
+    ats_match = final_state.get("ats_match", {})
     cover_letter_data = final_state.get("cover_letter", {})
-    initial_match = final_state.get("initial_match", {})
-    final_match = final_state.get("final_match", {})
-    
-    # Resolve candidate name
-    candidate_name = (
-        tailored_resume.get("basics", {}).get("name")
-        or final_state.get("resume_data", {}).get("name")
-        or "Candidate"
-    )
-    
+
     output_files = []
-    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
-    os.makedirs(output_dir, exist_ok=True)
-    
-    # Save tailored resume
-    if mode != "cover-letter" and tailored_resume:
-        resume_json_path = os.path.join(output_dir, "tailored_resume.json")
-        with open(resume_json_path, "w", encoding="utf-8") as f:
-            json.dump(tailored_resume, f, indent=2)
-        output_files.append({"name": "tailored_resume.json", "type": "resume_json", "path": resume_json_path})
+
+    # Rename files to include actual company name from job_analysis if available
+    company = final_state.get("job_analysis", {}).get("company")
+    if company:
+        company_clean = "".join(c for c in company if c.isalnum() or c == " ").strip().replace(" ", "")
+        new_filename_base = f"{first_name}_{company_clean}_{timestamp}"
         
-        # Generate PDF via MCP
-        try:
-            mcp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume-generator-mcp")
-            client_script = os.path.join(mcp_dir, "test-client.js")
-            subprocess.run(["node", client_script], cwd=mcp_dir, check=True, capture_output=True)
-            # Find and rename the generated PDF
-            from datetime import datetime
-            first_name = candidate_name.split()[0] if candidate_name else "Resume"
-            company = final_state.get("job_analysis", {}).get("company") or "Company"
-            # Clean names for filename
-            first_name = "".join(c for c in first_name if c.isalnum())
-            company = "".join(c for c in company if c.isalnum() or c == " ").strip().replace(" ", "")
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            new_pdf_name = f"{first_name}_{company}_{timestamp}.pdf"
+        # Rename the compiled PDF and .tex if they exist
+        old_pdf = os.path.join(output_dir, f"{filename_base}.pdf")
+        new_pdf = os.path.join(output_dir, f"{new_filename_base}.pdf")
+        if os.path.isfile(old_pdf):
+            os.rename(old_pdf, new_pdf)
             
-            for f_name in os.listdir(output_dir):
-                if f_name.startswith("Tailored-Resume") and f_name.endswith(".pdf"):
-                    old_path = os.path.join(output_dir, f_name)
-                    new_path = os.path.join(output_dir, new_pdf_name)
-                    os.replace(old_path, new_path)
-                    output_files.append({"name": new_pdf_name, "type": "resume_pdf", "path": new_path})
-                    break
-        except Exception as e:
-            print(f"⚠ MCP PDF generation failed: {e}")
-    
+        old_tex = os.path.join(output_dir, f"{filename_base}.tex")
+        new_tex = os.path.join(output_dir, f"{new_filename_base}.tex")
+        if os.path.isfile(old_tex):
+            os.rename(old_tex, new_tex)
+            
+        filename_base = new_filename_base
+
+    if mode != "cover-letter" and tailored_latex:
+        pdf_path = os.path.join(output_dir, f"{filename_base}.pdf")
+        if os.path.isfile(pdf_path):
+            output_files.append({"name": os.path.basename(pdf_path), "type": "resume_pdf", "path": pdf_path})
+        tex_path = os.path.join(output_dir, f"{filename_base}.tex")
+        if os.path.isfile(tex_path):
+            output_files.append({"name": os.path.basename(tex_path), "type": "resume_tex", "path": tex_path})
+
     # Save cover letter
     cover_letter_text = ""
     if cover_letter_data and cover_letter_data.get("opening_paragraph"):
-        cover_letter_text = format_cover_letter_text(cover_letter_data, candidate_name)
-        
-        cl_txt_path = os.path.join(output_dir, "cover_letter.txt")
-        with open(cl_txt_path, "w", encoding="utf-8") as f:
+        cover_letter_text = format_cover_letter(cover_letter_data, candidate_name)
+        cl_path = os.path.join(output_dir, f"{filename_base}_CoverLetter.txt")
+        with open(cl_path, "w", encoding="utf-8") as f:
             f.write(cover_letter_text)
-        output_files.append({"name": "cover_letter.txt", "type": "cover_letter", "path": cl_txt_path})
-        
-        cl_json_path = os.path.join(output_dir, "cover_letter.json")
-        with open(cl_json_path, "w", encoding="utf-8") as f:
-            json.dump(cover_letter_data, f, indent=2)
-    
+        output_files.append({"name": f"{filename_base}_CoverLetter.txt", "type": "cover_letter", "path": cl_path})
+
     return {
-        "tailored_resume": tailored_resume,
+        "tailored_latex": tailored_latex,
+        "ats_score": ats_match.get("score"),
+        "ats_match": ats_match,
         "cover_letter": cover_letter_data,
         "cover_letter_text": cover_letter_text,
-        "initial_score": initial_match.get("match_score"),
-        "final_score": final_match.get("match_score"),
         "candidate_name": candidate_name,
         "iterations": final_state.get("iteration_count", 0),
         "files": output_files
     }
 
 
-def format_cover_letter_text(cover_letter_data: dict, candidate_name: str) -> str:
-    """Format the cover letter data into a clean, readable text document."""
-    recipient = cover_letter_data.get("recipient_name", "Hiring Manager")
-    company = cover_letter_data.get("company_name", "")
-    role = cover_letter_data.get("role_title", "")
+def format_cover_letter(data: dict, name: str) -> str:
+    """Format cover letter as plain text."""
+    recipient = data.get("recipient_name", "Hiring Manager")
+    return "\n".join([
+        name, "",
+        f"Dear {recipient},", "",
+        data.get("opening_paragraph", ""), "",
+        data.get("body_paragraph", ""), "",
+        data.get("closing_paragraph", ""), "",
+        "Sincerely,", name
+    ])
 
-    lines = []
-    lines.append(candidate_name)
-    lines.append("")
-    lines.append(f"Dear {recipient},")
-    lines.append("")
-    lines.append(cover_letter_data.get("opening_paragraph", ""))
-    lines.append("")
-    lines.append(cover_letter_data.get("body_paragraph", ""))
-    lines.append("")
-    lines.append(cover_letter_data.get("closing_paragraph", ""))
-    lines.append("")
-    lines.append("Sincerely,")
-    lines.append(candidate_name)
 
-    return "\n".join(lines)
-
+# ==========================================
+# 9. CLI Entry Point
+# ==========================================
 
 def main():
-    # Force UTF-8 encoding for Windows terminals
-    if sys.stdout.encoding.lower() != 'utf-8':
+    if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
         sys.stdout.reconfigure(encoding='utf-8')
 
-    # CLI argument parsing
-    parser = argparse.ArgumentParser(description="ATS Resume Tailoring Agent with Cover Letter Generation")
-    parser.add_argument("--mode", type=str, choices=["all", "resume", "cover-letter"],
-                        default="all",
-                        help="Workflow mode: 'all' (resume + cover letter), 'resume' (resume only), 'cover-letter' (cover letter only)")
-    parser.add_argument("--resume", type=str, default="input/Narayan_Anantha_Krishnan_SDE_Resume.pdf",
-                        help="Path to resume PDF")
-    parser.add_argument("--job", type=str, default="input/job.txt",
+    parser = argparse.ArgumentParser(description="ATS Resume Tailoring Agent — LaTeX Workflow")
+    parser.add_argument("--mode", choices=["all", "resume", "cover-letter"], default="all",
+                        help="'all' (resume + cover letter), 'resume' only, 'cover-letter' only")
+    parser.add_argument("--latex", default="input/resume.tex",
+                        help="Path to your LaTeX resume (.tex)")
+    parser.add_argument("--job", default="input/job.txt",
                         help="Path to job description text file")
     args = parser.parse_args()
 
-    # Resolve flags from mode
-    mode = args.mode
-    generate_cl = mode in ("all", "cover-letter")
-
-    resume_path = args.resume
-    job_path = args.job
-    output_path = "output/tailored_resume.json"
-    cover_letter_path = "output/cover_letter.txt"
-    cover_letter_json_path = "output/cover_letter.json"
-
     load_dotenv()
 
-    # Validate API keys
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        print("❌ Error: GEMINI_API_KEY is not set. Please add it to the .env file.")
+    if not os.environ.get("GEMINI_API_KEY"):
+        print("❌ GEMINI_API_KEY not set in .env")
         sys.exit(1)
 
-    tavily_key = os.environ.get("TAVILY_API_KEY")
-    if not tavily_key:
-        print("❌ Error: TAVILY_API_KEY is not set. Please add it to the .env file.")
-        print("   Get a free key at: https://app.tavily.com")
+    mode = args.mode
+    latex_path = args.latex
+    job_path = args.job
+
+    # Validate inputs
+    if not os.path.isfile(latex_path):
+        print(f"❌ LaTeX file not found: {latex_path}")
+        sys.exit(1)
+    if not os.path.isfile(job_path):
+        print(f"❌ Job description not found: {job_path}")
         sys.exit(1)
 
-    print_header("🚀 Starting Resume ATS Tailoring Agent (LangGraph v2)")
+    print_header("🚀 ATS Resume Tailoring Agent (LaTeX Workflow)")
     mode_labels = {"all": "Resume + Cover Letter", "resume": "Resume Only", "cover-letter": "Cover Letter Only"}
-    features = f"Mode: {mode_labels[mode]}"
-    if mode != "cover-letter":
-        features += " | Tavily Template Research | Iterative ATS Scoring | Parallel Execution"
-    print(f"   {features}")
+    print(f"   Mode: {mode_labels[mode]}")
+    print(f"   LaTeX: {latex_path}")
+    print(f"   JD: {job_path}")
 
     try:
-        # Read input files
-        print(f"\n📄 Reading Resume: {resume_path}")
-        resume_text = extract_text_from_pdf(resume_path)
-
-        print(f"📄 Reading Job Description: {job_path}")
+        with open(latex_path, "r", encoding="utf-8") as f:
+            latex_source = f.read()
         with open(job_path, "r", encoding="utf-8") as f:
             job_text = f.read().strip()
 
-        # Build and compile the graph
+        # Extract candidate name and set up paths before invoke
+        import re
+        name_match = re.search(r'\\huge\s*\\textbf\{([^}]+)\}', latex_source)
+        candidate_name = name_match.group(1) if name_match else "Candidate"
+        first_name = "".join(c for c in candidate_name.split()[0] if c.isalnum()) if candidate_name else "Resume"
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename_base = f"{first_name}_{timestamp}"
+
+        output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
+        os.makedirs(output_dir, exist_ok=True)
+
+        generate_cl = mode in ("all", "cover-letter")
+
         graph = build_graph()
         app = graph.compile()
 
-        # Run the workflow
-        print_header("🔄 Executing LangGraph Workflow")
+        print_header("🔄 Running Optimized Workflow")
         final_state = app.invoke({
-            "resume_text": resume_text,
             "job_text": job_text,
             "mode": mode,
-            "resume_data": {},
+            "latex_source": latex_source,
+            "tailored_latex": "",
             "job_analysis": {},
-            "template_analysis": {},
-            "initial_match": {},
-            "tailored_resume": {},
-            "final_match": {},
+            "ats_match": {},
             "iteration_count": 0,
             "best_score": 0.0,
+            "output_dir": output_dir,
+            "filename_base": filename_base,
+            "pdf_path": None,
+            "page_count": 0,
+            "length_iterations": 0,
             "generate_cover_letter": generate_cl,
             "cover_letter": {}
         })
 
-        # Extract results
-        initial_match = final_state["initial_match"]
-        final_match = final_state["final_match"]
-        tailored_resume = final_state["tailored_resume"]
-        template_analysis = final_state.get("template_analysis", {})
-        iterations = final_state.get("iteration_count", 1)
+        # Results
+        ats = final_state.get("ats_match", {})
+        tailored = final_state.get("tailored_latex", "")
+        iterations = final_state.get("iteration_count", 0)
         cover_letter_data = final_state.get("cover_letter", {})
 
-        # Print resume results (only if resume optimization was performed)
-        if mode != "cover-letter":
-            # Print summary
-            print_header("✅ ATS TAILORING COMPLETE")
+        # Rename files to include actual company name from job_analysis if available
+        company = final_state.get("job_analysis", {}).get("company")
+        if company:
+            company_clean = "".join(c for c in company if c.isalnum() or c == " ").strip().replace(" ", "")
+            new_filename_base = f"{first_name}_{company_clean}_{timestamp}"
+            
+            old_pdf = os.path.join(output_dir, f"{filename_base}.pdf")
+            new_pdf = os.path.join(output_dir, f"{new_filename_base}.pdf")
+            if os.path.isfile(old_pdf):
+                os.rename(old_pdf, new_pdf)
+                
+            old_tex = os.path.join(output_dir, f"{filename_base}.tex")
+            new_tex = os.path.join(output_dir, f"{new_filename_base}.tex")
+            if os.path.isfile(old_tex):
+                os.rename(old_tex, new_tex)
+                
+            filename_base = new_filename_base
 
-            print(f"\n📊 SCORE COMPARISON:")
-            print(f"   Initial ATS Score:  {initial_match.get('match_score', 'N/A')}%")
-            print(f"   Final ATS Score:    {final_match.get('match_score', 'N/A')}%")
-            improvement = final_match.get('match_score', 0) - initial_match.get('match_score', 0)
-            print(f"   Improvement:        {'+' if improvement >= 0 else ''}{improvement:.1f}%")
-            print(f"   Iterations Used:    {iterations}")
+        if mode != "cover-letter" and tailored:
+            print_header("✅ RESUME TAILORING COMPLETE")
+            print(f"\n📊 ATS Score: {ats.get('score', 'N/A')}%")
+            print(f"   Iterations: {iterations}")
+            print(f"   Matched: {len(ats.get('matched_skills', []))}")
+            for s in ats.get('matched_skills', []):
+                print(f"      ✅ {s}")
+            print(f"   Missing: {len(ats.get('missing_skills', []))}")
+            for s in ats.get('missing_skills', []):
+                print(f"      ❌ {s}")
 
-            print(f"\n🔍 TEMPLATE RESEARCH INSIGHTS:")
-            print(f"   Section Order: {template_analysis.get('section_order', 'N/A')}")
-            print(f"   Bullet Format: {template_analysis.get('bullet_format', 'N/A')}")
-
-            print(f"\n► Matched Skills (After Tailoring): {len(final_match.get('matched_skills', []))}")
-            for skill in final_match.get('matched_skills', []):
-                print(f"   • {skill}")
-
-            print(f"\n► Still Missing: {len(final_match.get('missing_skills', []))}")
-            for skill in final_match.get('missing_skills', []):
-                print(f"   • {skill}")
-
-            print("\n► Optimizations Made:")
-            for note in tailored_resume.get("optimization_notes", []):
-                print(f"   • {note}")
-
-            # Save tailored resume JSON
-            os.makedirs(os.path.dirname(output_path), exist_ok=True)
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(tailored_resume, f, indent=2)
-            print(f"\n💾 Tailored resume JSON saved to: {output_path}")
+            pdf_path = os.path.join(output_dir, f"{filename_base}.pdf")
+            if os.path.isfile(pdf_path):
+                print(f"\n🎉 PDF: {pdf_path}")
+            else:
+                tex_out = os.path.join(output_dir, f"{filename_base}.tex")
+                print(f"\n📄 .tex saved: {tex_out} — compile manually with pdflatex")
         else:
-            print_header("✅ COVER LETTER GENERATION COMPLETE")
+            print_header("✅ COMPLETE")
 
-        # Save cover letter if generated
+        # Cover letter
         if cover_letter_data and cover_letter_data.get("opening_paragraph"):
-            # Resolve candidate name: try tailored resume first, then fall back to parsed resume_data
-            candidate_name = (
-                tailored_resume.get("basics", {}).get("name")
-                or final_state.get("resume_data", {}).get("name")
-                or "Candidate"
-            )
-            cover_letter_text = format_cover_letter_text(cover_letter_data, candidate_name)
+            cover_text = format_cover_letter(cover_letter_data, candidate_name)
 
-            with open(cover_letter_path, "w", encoding="utf-8") as f:
-                f.write(cover_letter_text)
-            print(f"📝 Cover letter saved to: {cover_letter_path}")
+            cl_path = os.path.join(output_dir, f"{filename_base}_CoverLetter.txt")
+            with open(cl_path, "w", encoding="utf-8") as f:
+                f.write(cover_text)
+            print(f"\n📝 Cover letter: {cl_path}")
 
-            with open(cover_letter_json_path, "w", encoding="utf-8") as f:
-                json.dump(cover_letter_data, f, indent=2)
-            print(f"📝 Cover letter JSON saved to: {cover_letter_json_path}")
-
-            # Print cover letter preview
             print_header("📝 COVER LETTER PREVIEW")
-            print(cover_letter_text)
-
-        # Generate PDF via MCP (only in resume modes)
-        if mode != "cover-letter":
-            print("\n🤖 Invoking MCP Server to Generate Resume PDF...")
-            mcp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume-generator-mcp")
-            client_script = os.path.join(mcp_dir, "test-client.js")
-
-            try:
-                subprocess.run(
-                    ["node", client_script],
-                    cwd=mcp_dir,
-                    check=True
-                )
-            except subprocess.CalledProcessError as e:
-                print(f"❌ Failed to invoke MCP server. Is Node.js installed? Error: {e}")
+            print(cover_text)
 
     except Exception as e:
-        print(f"\n❌ Critical Error: {str(e)}")
+        print(f"\n❌ Error: {e}")
         import traceback
         traceback.print_exc()
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

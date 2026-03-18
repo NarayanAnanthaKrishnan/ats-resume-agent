@@ -1,28 +1,25 @@
-# Environment variables
-.env
-.env.*
-
 # Python
 __pycache__/
-*.py[cod]
-*$py.class
+*.pyc
 venv/
-.venv/
+.env
 
-# Node
-node_modules/
-web/.next/
-
-# Output files (generated)
+# Output
 output/
 
-# OS
-.DS_Store
-Thumbs.db
+# LaTeX auxiliary files
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.bbl
+*.blg
 
 # IDE
 .vscode/
 .idea/
-
-# Input PDFs (user-specific)
-input/*.pdf
